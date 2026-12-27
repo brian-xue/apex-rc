@@ -18,10 +18,12 @@ import math
 import numpy as np
 
 from ..adapters.pilot import plant
+from .clock import DT
 
 VERSION = "1"  # part of every record: raise it when a lap could come out differently
 
-DT = plant.DT
+assert DT == plant.DT
+STEER_MAX = plant.STEER_MAX
 REVERSE_SPEED_MAX = 2.0  # [m/s]
 SLIP_BLEND = (0.40, 0.65)  # |sideslip| [rad] where the recovery model starts and where it is alone. Research laps stay below 0.40
 SPEED_BLEND = (1.0, 2.0)  # [m/s] below the first it is alone, above the second it is off

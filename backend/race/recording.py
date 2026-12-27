@@ -7,7 +7,7 @@ import json
 
 import numpy as np
 
-from ..simulation.vehicle import DT
+from ..simulation.clock import DT
 
 VERSION = 1
 COLUMNS = ("x", "y", "yaw", "steer", "speed", "slip", "yaw_rate", "accel", "station", "under", "tires_in", "flags", "cmd_steer", "cmd_accel")

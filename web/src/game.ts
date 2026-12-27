@@ -1,0 +1,179 @@
+// One race on screen: loads it, sends input, draws every frame. The simulation decides everything; this only shows it.
+import { REASONS, lapTime } from "./format.ts";
+import type { Input, Intent } from "./input.ts";
+import * as net from "./net.ts";
+import { Perf } from "./perf.ts";
+import type { Renderer } from "./scene.ts";
+import type { Settings } from "./settings.ts";
+import { Timeline, Trace } from "./timeline.ts";
+import type { CarState, Course, EventMessage, Message, Order, Prepared, SavedMessage } from "./types.ts";
+import type { Hud } from "./ui/hud.ts";
+
+export interface Ending { event: EventMessage; saved: SavedMessage | null; prepared: Prepared; trace: Trace | null }
+export interface Listener {
+  /** Something the player has to see or hear. */
+  onEvent(name: string, e?: EventMessage): void;
+  onSound(car: CarState | null, live: boolean, intent: Intent): void;
+  onEnd(e: Ending): void;
+  onSaved(e: Ending): void;
+  onSuspended(why: string): void;
+  onRunning(): void;
+  onFailure(text: string): void;
+}
+
+export class Game {
+  readonly perf = new Perf();
+  prepared: Prepared | null = null;
+  course: Course | null = null;
+  ghost: Trace | null = null;
+  private timeline = new Timeline();
+  private live: net.Live | null = null;
+  private attempt = "";
+  private invalid: string | null = null;
+  private ending: Ending | null = null;
+  private lastSent = 0;
+  private intent: Intent = { steer: 0, throttle: 0, brake: 0, gear: "F" };
+  private count = "";
+  private raf = 0;
+  private timer = 0;
+  private restarts = 0;
+  running = false;
+
+  private renderer: Renderer; private hud: Hud; private input: Input; private settings: Settings; private on: Listener;
+  constructor(renderer: Renderer, hud: Hud, input: Input, settings: Settings, on: Listener) {
+    this.renderer = renderer; this.hud = hud; this.input = input; this.settings = settings; this.on = on;
+  }
+
+  async open(order: Order, say: (t: string) => void, alive: () => boolean) {
+    const p = await net.prepare(order, say, alive);
+    say("Laying out the track");
+    const own = p.mode === "personal";
+    const [course, rec] = await Promise.all([net.course(p.course), p.ghost ? (own ? net.replay(p.ghost) : net.ghost(p.ghost)) : null]);
+    if (!alive()) return;
+    this.prepared = p;
+    this.course = course;
+    this.ghost = rec ? new Trace(rec) : null;
+    this.renderer.load(course);
+    this.hud.course(course);
+    this.attempt = p.attempt;
+    this.fresh();
+    this.live = new net.Live((m) => this.hear(m), (why) => { if (this.running) { this.close(); this.on.onFailure(why); } }, () => this.live?.tell("start"));
+    this.running = true;
+    this.input.start();
+    this.input.onEdge = () => this.send(true);
+    this.input.onLost = (what) => this.suspend(what);
+    this.timer = window.setInterval(() => this.send(false), 8);
+    const loop = () => { this.raf = requestAnimationFrame(loop); this.frame(); };
+    loop();
+    this.on.onRunning();
+  }
+  close() {
+    cancelAnimationFrame(this.raf);
+    clearInterval(this.timer);
+    this.live?.close();
+    this.live = null;
+    this.running = this.input.enabled = false;
+    this.hud.clear();
+  }
+  retry() {
+    if (!this.live) return;
+    const key = `r${++this.restarts}`;
+    this.live.tell("restart", { key });
+    window.setTimeout(() => { if (this.live && this.restartKey !== key) this.live.tell("restart", { key }); }, 400); // the same key again is the same restart
+  }
+  private restartKey = "";
+  suspend(why: string) { this.live?.tell("suspend", { reason: why }); }
+  resume() { this.input.enabled = true; this.live?.tell("resume"); this.on.onRunning(); }
+
+  private fresh() {
+    this.timeline.reset();
+    this.renderer.reset();
+    this.hud.clear();
+    this.invalid = null;
+    this.ending = null;
+    this.count = "";
+    this.input.start();
+  }
+
+  private hear(m: Message) {
+    if (m.type === "state") {
+      if (m.attempt === this.attempt) this.timeline.add(m, performance.now());
+    } else if (m.type === "restarted") {
+      this.restartKey = m.key;
+      this.attempt = m.attempt;
+      this.fresh();
+      this.on.onRunning();
+    } else if (m.type === "saved") {
+      if (this.ending && m.attempt === this.attempt) { this.ending.saved = m; this.on.onSaved(this.ending); }
+      if (m.best && this.prepared) this.prepared.best = null; // asked again below, with its splits
+      if (m.saved && m.best && m.replay && this.ending?.event.time != null && this.prepared) {
+        this.prepared.best = { lap_time: this.ending.event.time, replay: m.replay, splits: this.ending.event.splits ?? [], driven_at: "" };
+      }
+    } else if (m.type === "event" && (m.attempt === this.attempt || m.event === "died")) this.event(m);
+  }
+  private event(e: EventMessage) {
+    const best = this.prepared?.best;
+    if (e.event === "invalid") {
+      this.invalid = REASONS[e.reason ?? ""] ?? "a rule was broken";
+    } else if (e.event === "split" || e.event === "lap") {
+      const i = (e.sector ?? 1) - 1, theirs = this.ghost ? e.ghost_splits?.[i] : best?.splits[i];
+      if (e.event === "split") this.hud.show(`Sector ${i + 1}`, lapTime(e.time), theirs != null && e.time != null ? e.time - theirs : null);
+      else { this.hud.show(`Lap ${e.lap}`, lapTime(e.time), best && e.time != null ? e.time - best.lap_time : null); this.invalid = null; }
+    } else if (e.event === "end") {
+      this.ending = { event: e, saved: null, prepared: this.prepared!, trace: this.ghost };
+      this.input.enabled = false;
+      if (e.outcome === "wall") this.renderer.impact();
+      this.on.onEnd(this.ending);
+    } else if (e.event === "suspended" || e.event === "held") {
+      if (this.prepared?.mode !== "practice" && e.event === "suspended") this.invalid = REASONS.suspended;
+      this.on.onSuspended(e.reason ?? "");
+    } else if (e.event === "died") {
+      this.close();
+      this.on.onFailure("The simulation has stopped. Restart car-game.");
+      return;
+    }
+    this.on.onEvent(e.event, e);
+  }
+
+  private send(edge: boolean) {
+    if (!this.live || !this.input.enabled) return;
+    const now = performance.now(), i = this.input.read(), turned = i.steer !== this.intent.steer;
+    const same = !turned && i.throttle === this.intent.throttle && i.brake === this.intent.brake && i.gear === this.intent.gear;
+    if (!edge && same && now - this.lastSent < 18) return;
+    const seq = this.live.input(this.attempt, i);
+    if (turned) this.perf.steering(now, seq, this.timeline.newest?.delta ?? 0);
+    this.intent = i;
+    this.lastSent = now;
+  }
+
+  private frame() {
+    const now = performance.now(), newest = this.timeline.newest, tl = this.timeline;
+    this.send(false);
+    const tick = tl.tick(now), car = tl.at(tick), t = tick / 100, driving = newest?.phase === "driving";
+    const mode = this.prepared!.mode, ghost = this.ghost && tick >= 0 && mode !== "practice" ? this.ghost.pose(t) : null;
+    const over = this.ghost ? t - this.ghost.duration : 0;
+    this.renderer.draw({
+      now, car, ghost, ghostOpacity: over > 0 ? Math.max(0, 0.6 - over * 0.3) : 0.6, moving: driving || newest?.phase === "countdown", view: this.settings.view,
+    });
+    const end = this.ending?.event;
+    const best = this.prepared!.best, target = this.ghost?.rec.meta;
+    this.hud.update({
+      time: end ? (end.time ?? t) : tick < 0 ? 0 : t - (newest?.lap_start ?? 0), gap: end?.time != null && end.ghost_time != null ? end.time - end.ghost_time : newest?.gap ?? null,
+      best: best?.lap_time ?? null, bestLabel: "Your best",
+      sector: Math.min(newest?.sector ?? 1, this.course!.splits.length), sectors: this.course!.splits.length, valid: !this.invalid, reason: this.invalid ?? "",
+      car, ghost: over > 1 ? null : ghost, reverse: this.intent.gear === "R", lap: mode === "practice" ? newest?.lap ?? 1 : null,
+      note: target ? `${mode === "personal" ? "Your best" : target.label} ${target.valid ? lapTime(target.lap_time) : "did not finish"}` : "",
+    });
+    this.countdown(tick, newest?.wrong_way ?? false, driving);
+    this.on.onSound(car, driving, this.intent);
+    const done = performance.now();
+    this.perf.frame(now, done, driving);
+    if (newest && car) this.perf.shown(newest.ack, car.delta, done);
+  }
+  private countdown(tick: number, wrongWay: boolean, driving: boolean) {
+    const s = tick < 0 ? String(Math.min(3, Math.ceil(-tick / (this.restarts ? 50 : 100)))) : tick < 70 && driving ? "GO" : "";
+    if (s !== this.count) { this.count = s; if (s) this.on.onEvent(s === "GO" ? "go" : "count"); }
+    if (s && this.timeline.newest) this.hud.say(s, s === "GO" ? "go" : "count");
+    else this.hud.say(wrongWay && driving ? "Wrong way" : "", "warn");
+  }
+}

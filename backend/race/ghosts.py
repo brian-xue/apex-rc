@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 import dataclasses
-import os
-import pathlib
-import tempfile
 
 import numpy as np
 
 from ..adapters.pilot.drivers import Driver, DriverSpec, PilotDriver
-from ..paths import data_dir
+from ..paths import asset, write_atomically
 from . import course
 from .attempt import Attempt
 from .event import Event, ghost_key, software
@@ -37,30 +34,10 @@ def drive(event: Event, driver: Driver, limit_s: float) -> Attempt:
     return a
 
 
-def write_atomically(path: pathlib.Path, data: bytes):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        pathlib.Path(tmp).unlink(missing_ok=True)
-        raise
-
-
-def path_of(ghost: str) -> pathlib.Path:
-    if not (len(ghost) == 16 and set(ghost) <= set("0123456789abcdef")):
-        raise ValueError("not a ghost id")
-    return data_dir() / "ghosts" / f"{ghost}.json.gz"
-
-
 def obtain(event: Event, spec: DriverSpec) -> tuple[str, np.ndarray, dict]:
     """(id, recording, description), from the cache or driven now. The opponent is never replaced by another one."""
     k = ghost_key(event, spec)
-    p = path_of(k)
+    p = asset("ghosts", k)
     if p.is_file():
         try:
             return k, *unpack(p.read_bytes())
