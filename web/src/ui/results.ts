@@ -11,7 +11,7 @@ export function results(e: Ending, act: ResultActions): HTMLElement {
   const title = !finished ? OUTCOMES[event.outcome ?? "fault"] : !counts ? "Lap does not count" : saved?.best ? "Personal best" : delta == null ? "Finished" : delta < 0 ? "You won" : "Beaten";
   const text = !finished ? (event.outcome === "fault" ? "The simulation broke off. This attempt is not your fault; try again." : "The attempt is over.")
     : !counts ? `${REASONS[event.reason ?? ""] ?? "A rule was broken"}.`
-    : delta == null ? (prepared.ghost ? `${who[0].toUpperCase() + who.slice(1)} did not finish its lap, so there is nothing to beat.` : "") : `${gap(delta)} s, ${side(delta)} of ${who}.`.replace("behind of", "behind");
+    : delta == null ? (prepared.ghost ? `${who[0].toUpperCase() + who.slice(1)} did not finish its lap, so there is nothing to beat.` : "") : `${gap(Math.abs(delta)).replace(/^[+−]/, "")} s ${side(delta)}${delta < 0 ? " of" : ""} ${who}.`;
   const mine = event.splits ?? [], ghosts = event.ghost_splits ?? [];
   const rows = Array.from({ length: Math.max(mine.length, ghosts.length) }, (_, i) => {
     const a = mine[i] != null ? mine[i] - (mine[i - 1] ?? 0) : null, b = ghosts[i] != null ? ghosts[i] - (ghosts[i - 1] ?? 0) : null, d = a != null && b != null ? a - b : null;

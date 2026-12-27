@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image, ImageDraw
-from scipy.ndimage import gaussian_filter1d
+from scipy.ndimage import gaussian_filter1d, grey_closing
 from scipy.spatial import cKDTree
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
@@ -168,15 +168,37 @@ class Course:
                 gravel.append(self._strip(self._longer(r, -o["gravel_ahead"], o["gravel_after"]), -side * (w + o["gravel_from"]),
                                           -side * (w + o["gravel_to"])))
         legal = self.geometry.legal
-        r = self.geometry.res * 0.7  # closes the gaps between cells that touch at a corner: for the picture, not for the contact check
-        self.walls = unary_union(self.geometry.wall_boxes).buffer(r, join_style="mitre").buffer(-r, join_style="mitre").simplify(0.07).buffer(0.02, join_style="mitre")
+        self.walls = self._barriers()
         self.curbs = [z for z in curbs if z is not None]
         self.curbs = [z for z in self.curbs if z.difference(legal).area > 0.02]
         # no gravel on the road, in front of a wall, or on another part of the track
         z = unary_union([g for g in gravel if g is not None]) if gravel else Polygon()
-        z = z.difference(unary_union([legal.buffer(0.45), self.walls.buffer(0.25)])).buffer(-0.5).buffer(0.5)
+        z = z.difference(unary_union([legal.buffer(0.45), *(z.buffer(0.25) for z in self.walls)])).buffer(-0.5).buffer(0.5)
         self.gravel = [g for g in getattr(z, "geoms", [z]) if g.area > 1.5]
         self._paint()
+
+    def _barriers(self, thick: float = 0.13) -> list[Polygon]:
+        """The walls as smooth barriers, for the picture. The contact check keeps the 5 cm cells of the research project; the face of a
+        barrier follows their mean, so what is drawn and what is hit differ by less than a cell."""
+        xy, res, ds = self.geometry.wall_xy_kept, self.geometry.res, self.center.ds
+        i = self.tree.query(xy)[1]
+        d = ((xy - self.points[i]) * self.normal[i]).sum(1)
+        out = []
+        for side in (1, -1):
+            on = d * side > 0
+            total, count = (np.bincount(i[on], z, len(self.points)) for z in (d[on], np.ones(on.sum())))
+            there = grey_closing(count > 0, 2 * round(0.15 / ds) + 1, mode="wrap")  # no longer than the cells: only gaps between them close
+            soft = gaussian_filter1d(total, 0.35 / ds, mode="wrap") / np.maximum(gaussian_filter1d(count, 0.35 / ds, mode="wrap"), 1e-9)
+            for r in _runs(there):
+                if len(r) * ds < 0.3:
+                    continue
+                if len(r) == len(self.points):
+                    r = np.r_[r, r[0]]
+                p, n, face = self.points[r], self.normal[r], (soft[r] - side * res / 2)[:, None]
+                z = Polygon(np.r_[p + face * n, (p + (face + side * thick) * n)[::-1]])
+                z = z if z.is_valid else z.buffer(0)
+                out += [g.simplify(0.004) for g in getattr(z, "geoms", [z]) if g.area > 0.01]
+        return out
 
     def _longer(self, r, before, after):
         a, b = round(before / self.center.ds), round(after / self.center.ds)
@@ -221,11 +243,16 @@ class Course:
         h.update(repr((round(self.length, 4), self.half_width, self.splits)).encode())
         return h.hexdigest()[:16]
 
+    @functools.cached_property
+    def picture(self) -> str:
+        """Names the drawing. It also changes when only the picture does, which leaves records and ghosts alone."""
+        return hashlib.sha256(json.dumps(self.drawing(), sort_keys=True).encode()).hexdigest()[:16]
+
     def drawing(self) -> dict:
         """Shapes for the client, in map metres."""
         ring = lambda q: np.round(np.asarray(q.coords)[:-1], 3).ravel().tolist()
         parts = lambda g: [p for p in getattr(g, "geoms", [g]) if not p.is_empty]
-        walls = [dict(outer=ring(p.exterior), holes=[ring(h) for h in p.interiors]) for p in parts(self.walls)]
+        walls = [dict(outer=ring(p.exterior), holes=[ring(h) for h in p.interiors]) for p in self.walls]
         every = 2
         return dict(
             v=1, name=self.name, track=self.track, direction=self.direction, digest=self.digest, length=self.length, half_width=self.half_width,

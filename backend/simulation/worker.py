@@ -40,7 +40,7 @@ class Race:
         e = self.event = Event(order["track"], order["direction"], order["grip"])
         send(("status", self.id, "Loading the course"))
         c = self.course = course.load(e.track, e.direction)
-        f = asset("courses", c.digest)
+        f = asset("courses", c.picture)
         if not f.is_file():
             write_atomically(f, gzip.compress(json.dumps(c.drawing()).encode()))
         self.ghost_id, self.ghost, table = None, None, None
@@ -67,7 +67,7 @@ class Race:
 
     def described(self) -> dict:
         s = self.attempt.start
-        return dict(attempt=self.id, mode=self.mode, handling=self.handling, course=self.course.digest, ghost=self.ghost_id, ghost_meta=self.ghost,
+        return dict(attempt=self.id, mode=self.mode, handling=self.handling, course=self.course.picture, ghost=self.ghost_id, ghost_meta=self.ghost,
                     event=dict(track=self.event.track, direction=self.event.direction, grip=self.event.grip, key=self.event.key),
                     record_class=self.event.record_class(self.handling), start=dict(x=s.state[0], y=s.state[1], yaw=s.state[4], v=s.state[3]))
 

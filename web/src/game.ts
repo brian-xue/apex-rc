@@ -142,7 +142,8 @@ export class Game {
     const same = !turned && i.throttle === this.intent.throttle && i.brake === this.intent.brake && i.gear === this.intent.gear;
     if (!edge && same && now - this.lastSent < 18) return;
     const seq = this.live.input(this.attempt, i);
-    if (turned) this.perf.steering(now, seq, this.timeline.newest?.delta ?? 0);
+    const angle = this.timeline.newest?.delta ?? 0;
+    if (turned && i.steer && Math.abs(angle) < 0.004) this.perf.steering(now, seq, angle); // from the middle only
     this.intent = i;
     this.lastSent = now;
   }
