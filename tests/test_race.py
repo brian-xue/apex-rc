@@ -226,3 +226,40 @@ def test_a_recording_can_be_driven_again():
     table[1000, COLUMNS.index("cmd_steer")] += 0.3
     r = redrive(table, meta)
     assert not r["same"] and 1000 < r["first"] < 1100
+
+
+def test_only_what_is_held_at_the_start_counts(tmp_path, monkeypatch):
+    """A key that was tapped in the countdown or before driving on does nothing. While driving, a tap between two ticks counts."""
+    from time import perf_counter
+
+    from backend.simulation.worker import Race
+
+    monkeypatch.setenv("CAR_GAME_HOME", str(tmp_path))
+    r = Race(dict(attempt="p", mode="practice", track="Austin", direction="forward", grip=1.0, handling="simulation", power=0.5), lambda m: None)
+    r.start(1.5)
+    n = 0
+
+    def tap():
+        nonlocal n
+        for steer, throttle in ((1.0, 1.0), (0.0, 0.0)):
+            n += 1
+            r.input(dict(attempt=r.id, seq=n, steer=steer, throttle=throttle))
+
+    def tick():
+        r.go = perf_counter() - r.k * r.dt  # now it is due
+        r.tick()
+        return r.attempt.recording.table[-1, [COLUMNS.index("cmd_steer"), COLUMNS.index("cmd_accel")]].tolist()
+
+    tap()
+    r.k = 0
+    steer, accel = tick()
+    assert steer == 0.0 and accel < 0.0  # rolling
+    tap()
+    steer, accel = tick()
+    assert steer > 0.4 and accel > 1.0
+    assert tick()[0] == 0.0
+    r.suspend("asked")
+    r.resume()
+    tap()
+    steer, accel = tick()
+    assert steer == 0.0 and accel < 0.0

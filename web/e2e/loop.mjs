@@ -27,6 +27,11 @@ const pause = async () => { // from here on, the next click decides
   await p.keyboard.press("Escape");
   await p.getByRole("heading", { name: "Paused" }).waitFor();
 };
+const restart = async () => {
+  const id = await p.evaluate(() => carGame.game.newest.attempt);
+  await p.keyboard.press("KeyR");
+  await p.waitForFunction((id) => carGame.game.newest?.attempt !== id && carGame.game.newest?.phase === "driving", id, { timeout: 40000 });
+};
 const click = (name, o = {}) => p.getByRole("button", { name, ...o }).first().click();
 const driving = () => p.waitForFunction(() => carGame.game.newest?.phase === "driving", null, { timeout: 40000 });
 try {
@@ -121,6 +126,23 @@ try {
   await click("Drive on");
   await p.evaluate(() => { globalThis.driveOn = true; });
   await p.waitForFunction((k) => carGame.game.newest.phase === "driving" && carGame.game.newest.tick > k + 50, tick, { timeout: 10000 });
+  // with real keys: one that is released while a panel is open no longer counts afterwards, one that is held there does
+  await p.evaluate(() => { delete carGame.input.read; });
+  await restart();
+  await p.keyboard.down("KeyA");
+  await p.getByRole("heading", { name: "Hit a wall" }).waitFor({ timeout: 20000 });
+  await p.keyboard.up("KeyA");
+  await p.keyboard.down("KeyW");
+  await restart();
+  await p.waitForFunction(() => carGame.game.newest.tick > 100, null, { timeout: 20000 }); // with the wheels turned, the wall comes after 70
+  assert.deepEqual(await p.evaluate(() => carGame.input.read()), { steer: 0, throttle: 1, brake: 0, gear: "F" });
+  await p.keyboard.down("KeyD");
+  await pause();
+  await p.keyboard.up("KeyD");
+  await p.keyboard.up("KeyW");
+  await click("Drive on");
+  await p.waitForFunction(() => carGame.input.enabled);
+  assert.deepEqual(await p.evaluate(() => carGame.input.read()), { steer: 0, throttle: 0, brake: 0, gear: "F" });
   assert.deepEqual(problems, [], "errors in the page");
   console.log("the whole loop works; problems: none", pauses ? `; ${pauses} pauses, because this computer is too slow` : "");
 } catch (e) {
