@@ -31,7 +31,7 @@ export interface LapMeta {
   kind: "ai" | "human"; id: string; label: string; outcome: Outcome; valid: boolean; reason: string | null; lap_time: number | null; splits: number[];
   driver?: DriverSpec; solver_fallbacks?: number;
   laps?: { lap: number; time: number; valid: boolean }[]; offset?: number; lap?: number;
-  course?: string; ghost?: string | null; mode?: Mode; handling?: Handling; event?: { track: string; direction: string; grip: number };
+  course?: string; ghost?: string | null; ghost_meta?: LapMeta | null; mode?: Mode; handling?: Handling; event?: { track: string; direction: string; grip: number };
 }
 export interface Best { lap_time: number; replay: string; splits: number[]; driven_at: string }
 export type Mode = "race" | "practice" | "personal" | "watch";
@@ -40,7 +40,7 @@ export interface DriverSpec {
   controller: string; seed: number | null; line: string; v_cap: number; a_acc: number; a_dec: number; a_lat: number; weights?: Record<string, number>;
 }
 export interface Order {
-  mode: Mode; track: string; direction: string; grip: number; handling: Handling; power?: number;
+  mode: Mode; track: string; direction: string; grip: number; handling: Handling; power?: number; device?: string;
   opponent?: { level?: string; driver?: DriverSpec; replay?: string };
 }
 export interface Prepared {

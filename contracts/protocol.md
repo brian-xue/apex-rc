@@ -9,7 +9,7 @@ Everything is JSON. Positions are map metres, time is seconds or 10 ms ticks (ti
 | `GET /v1/ready` | `{"ready": true}` once the simulation process is up |
 | `GET /v1/catalog` | Tracks, directions, road conditions, opponents, controllers, policies, versions |
 | `GET /v1/tracks/{name}/preview` | Outline of a track for the menu |
-| `POST /v1/attempts` | Prepares a race. Body: `mode` (`race`, `practice`, `personal`, `watch`), `track`, `direction`, `grip`, `handling`, `opponent` (`{"level": …}` or `{"driver": {…}}`). Answer: `{"attempt", "status": "preparing"}` |
+| `POST /v1/attempts` | Prepares a race. Body: `mode` (`race`, `practice`, `personal`, `watch`), `track`, `direction`, `grip`, `handling`, `power` (share of the grip that a full pedal asks for), `device` (for the history), `opponent` (`{"level": …}` or `{"driver": {…}}`). Answer: `{"attempt", "status": "preparing"}` |
 | `GET /v1/attempts/{id}` | `preparing` with a `text`, `failed` with a `text`, or `ready` with the ids of course and ghost, the start and the personal best |
 | `GET /v1/assets/{courses\|ghosts\|replays}/{id}` | gzip'd JSON that never changes |
 | `GET /v1/results`, `DELETE /v1/results/{replay}` | Lap history; forget a lap |

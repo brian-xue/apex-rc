@@ -29,6 +29,11 @@ try {
   await p.mouse.click(box.x + box.width * 0.13, box.y + 40);
   const t = await p.evaluate(() => carGame.viewer.t);
   assert.ok(t > 0.5 && t < 6, `jumped to ${t}`);
+  await click("Show by time");
+  assert.equal(await p.locator(".charts figure").count(), 3);
+  await shot("compare-time");
+  await click("Show by distance");
+  assert.equal(await p.locator(".charts figure").count(), 4);
   await click("Close");
   await p.getByRole("heading", { name: "Hit a wall" }).waitFor();
   await p.evaluate(() => back());

@@ -61,12 +61,12 @@ async function begin() {
   }
   async function replay(r: Result) {
     const rec = await net.replay(r.replay!), meta = rec.meta, theirs = meta.ghost && meta.mode !== "practice" ? await (meta.mode === "personal" ? net.replay : net.ghost)(meta.ghost).catch(() => null) : null;
-    watch({ course: await net.course(meta.course!), main: new Trace(rec), driver: "you", other: theirs && new Trace(theirs), names: ["You", theirs?.meta.kind === "ai" ? theirs.meta.label : "Your best then"], compare: false, from: meta.offset ?? 0, lap: meta.lap }, () => show(records.el, true));
+    watch({ course: await net.course(meta.course!), main: new Trace(rec), driver: "you", other: theirs && new Trace(theirs), names: ["You", theirs?.meta.kind === "ai" ? meta.ghost_meta?.label ?? theirs.meta.label : "Your best then"], compare: false, from: meta.offset ?? 0, lap: meta.lap }, () => show(records.el, true));
   }
   const records = new Records({ back: () => home(), watch: (r) => { replay(r).catch((e: Error) => fail(e.message)); } });
   const compare = async (e: Ending) => {
     const mine = new Trace(await net.replay(e.saved!.replay!));
-    watch({ course: game.course!, main: mine, driver: "you", other: e.trace, names: ["You", e.prepared.mode === "personal" ? "Your best before" : e.trace?.rec.meta.label ?? ""], compare: true }, () => show(results(e, actions)));
+    watch({ course: game.course!, main: mine, driver: "you", other: e.trace, names: ["You", e.prepared.mode === "personal" ? "Your best before" : e.prepared.ghost_meta?.label ?? ""], compare: true }, () => show(results(e, actions)));
   };
   const actions = { compare: (e: Ending) => { compare(e).catch((x: Error) => fail(x.message)); }, retry: () => { over = false; game.retry(); }, menu: () => { over = false; game.close(); home(); } };
   const menu = new Menu(cat, s, { start, records: () => { show(records.el, true); void records.open(); }, settings: () => { options.open(); show(options.el, true); }, changed: () => settings.save(s) });
@@ -88,11 +88,11 @@ async function begin() {
     if (o.mode === "watch") {
       net.prepare(o, (t) => { text.textContent = t; }, () => alive).then(async (p) => {
         const [c, rec] = await Promise.all([net.course(p.course), net.ghost(p.ghost!)]);
-        if (alive) watch({ course: c, main: new Trace(rec), driver: "ai", other: null, names: [rec.meta.label, ""], compare: false }, home);
+        if (alive) watch({ course: c, main: new Trace(rec), driver: "ai", other: null, names: [p.ghost_meta?.label ?? rec.meta.label, ""], compare: false }, home);
       }).catch((e: Error) => { if (alive) fail(e.message); });
       return;
     }
-    game.open(o, (t) => { text.textContent = t; }, () => alive).catch((e: Error) => { if (alive) fail(e.message); });
+    game.open({ ...o, device: input.source }, (t) => { text.textContent = t; }, () => alive).catch((e: Error) => { if (alive) fail(e.message); });
   }
   input.onAction = (a) => {
     if (a === "retry") actions.retry();

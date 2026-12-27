@@ -28,6 +28,17 @@ export function profile(trace: Trace, length: number, n: number, from = 0): Prof
   return out;
 }
 
+/** The same quantities against time, for spins and reversing, where one place on the road means nothing. */
+export function byTime(trace: Trace, seconds: number, n: number, from = 0): Profile {
+  const out: Profile = { t: [], speed: [], steer: [], accel: [] };
+  for (let i = 0; i <= n; i++) {
+    const t = (i / n) * seconds, there = t + from <= trace.duration + 0.005;
+    out.t.push(there ? t : null);
+    for (const k of ["speed", "steer", "accel"] as const) out[k].push(there ? trace.value(k, Math.max(0, t + from)) : null);
+  }
+  return out;
+}
+
 export interface SectorRow { sector: number; time: [number | null, number | null]; top: [number | null, number | null]; slowest: [number | null, number | null] }
 /** Time, top speed and slowest speed of each sector, for both laps. */
 export function sectors(course: Course, laps: [Profile, Profile | null]): SectorRow[] {

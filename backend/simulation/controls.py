@@ -72,7 +72,7 @@ class Controls:
             accel = throttle * (REVERSE_ACCEL if self.reverse else self.accel_max)
         else:
             accel = -COAST
-        return steer * STEER_MAX, accel, self.reverse and accel > 0.0
+        return round(steer * STEER_MAX, 6), round(accel, 5), self.reverse and accel > 0.0  # rounded as they are recorded
 
     def _smooth(self, want: Intent, speed: float, slip: float, yaw_rate: float) -> tuple[float, float, float]:
         forward = abs(slip) < 1.2

@@ -49,6 +49,8 @@ class Race:
             spec = levels.driver_of(e.track, e.direction, e.grip, o["level"]) if "level" in o else DriverSpec(**o["driver"])
             send(("status", self.id, f"{spec.label} is driving its lap"))
             self.ghost_id, table, self.ghost = ghosts.obtain(e, spec)
+            if "level" in o:
+                self.ghost = dict(self.ghost, level=o["level"], label=f"{o['level'].capitalize()}, {spec.label}")
         elif "replay" in o:
             self.ghost_id = o["replay"]
             try:
@@ -63,6 +65,7 @@ class Race:
         self.controls = Controls(self.handling, p["a_max"], e.grip, p["lf"] + p["lr"], order["power"])
         self.run_up = lines.run_up(e.track, e.direction, COUNTDOWN_S, DT, self.attempt.start.state[3])
         self.dt = DT
+        self.input_profile = dict(device=order.get("device", ""), power=order["power"])
         self.phase = "ready"  # countdown, driving, suspended, ended
         self.ranked = True
         self.pending, self.held, self.ack, self.heard = [], None, 0, 0.0
@@ -70,7 +73,7 @@ class Race:
 
     def described(self) -> dict:
         s = self.attempt.start
-        return dict(attempt=self.id, mode=self.mode, handling=self.handling, course=self.course.picture, ghost=self.ghost_id, ghost_meta=self.ghost,
+        return dict(attempt=self.id, mode=self.mode, handling=self.handling, course=self.course.picture, ghost=self.ghost_id, ghost_meta=self.ghost, input=self.input_profile,
                     event=dict(track=self.event.track, direction=self.event.direction, grip=self.event.grip, key=self.event.key),
                     record_class=self.event.record_class(self.handling), start=dict(x=s.state[0], y=s.state[1], yaw=s.state[4], v=s.state[3]))
 

@@ -12,6 +12,7 @@ from backend.race.attempt import Attempt
 from backend.race.event import Event
 from backend.race.recording import COLUMNS, ArrivalTimes, pack, unpack
 from backend.race.timing import LapTimer
+from backend.race.verify import redrive
 
 DT = 0.01
 
@@ -199,6 +200,8 @@ def test_practice_keeps_its_fastest_lap(tmp_path, monkeypatch):
     assert (meta["outcome"], meta["valid"], meta["lap_time"], meta["lap"]) == ("finished", True, best["time"], best["lap"])
     assert -0.01 <= meta["offset"] <= 0.0
     assert (len(table) - 1) * 0.01 == pytest.approx(best["time"], abs=0.011)
+    if best["lap"] == 1:
+        assert redrive(*unpack(pack(table, meta)))["same"]
     s = table[:, COLUMNS.index("station")]
     assert s[0] < 0.2 and s[-1] == pytest.approx(r.course.length, abs=0.2) and (np.diff(s) > -0.01).all()
     store = Store()
@@ -207,3 +210,17 @@ def test_practice_keeps_its_fastest_lap(tmp_path, monkeypatch):
     h = store.history(5)[0]
     assert h["valid"] and h["laps"] == 2 and h["lap_time"] == best["time"]
     store.close()
+
+
+def test_a_recording_can_be_driven_again():
+    """From its commands alone, stored and read back: the same lap to the last digit kept. A changed command is found where it was."""
+    from tools.bot import Bot, Keys, lap
+
+    c = course.load("Spielberg", "forward")
+    a = lap(Keys(Bot(c.drawing(), 4.0, 7.0, 3.4)), Attempt(c, Event("Spielberg")), "simcade")
+    table, meta = unpack(pack(a.recording.table, dict(a.summary(), event=a.event.identity())))
+    r = redrive(table, meta)
+    assert r["same"] and r["ticks"] == len(table) and r["apart"] < 1e-4 and r["lap_time"] == a.lap_time
+    table[1000, COLUMNS.index("cmd_steer")] += 0.3
+    r = redrive(table, meta)
+    assert not r["same"] and 1000 < r["first"] < 1100

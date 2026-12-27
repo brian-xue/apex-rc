@@ -19,13 +19,14 @@ export class Charts {
   private n = 1;
   private place = h("span.place");
 
-  /** ``ends``: distances where sectors end. ``onseek``: the player points at a place on the road. */
-  set(laps: { name: string; color: string; p: Profile }[], length: number, ends: number[], onseek: (i: number) => void) {
+  /** Values at equal steps along the lap: ``unit`` m, or s. ``ends``: where sectors end. ``onseek``: the player points at one of the steps. */
+  set(laps: { name: string; color: string; p: Profile }[], length: number, unit: "m" | "s", ends: number[], onseek: (i: number) => void) {
+    this.unit = unit;
     const n = this.n = laps[0].p.t.length - 1, x = (i: number) => L + (i / n) * (W - L - R);
     this.rows = [];
     this.el.replaceChildren(h("div.legend", ...laps.map((l) => h("span", h("i", { style: `background:${l.color}` }), l.name)), this.place));
     for (const kind of KINDS) {
-      if (kind.key === "gap" && laps.length < 2) continue;
+      if (kind.key === "gap" && (laps.length < 2 || unit === "s")) continue;
       const lines = kind.key === "gap" ? [laps[0].p.t.map((t, i) => (t == null || laps[1].p.t[i] == null ? null : t - laps[1].p.t[i]!))] : laps.map((l) => l.p[kind.key as "speed"].map((v) => (v == null ? null : v * kind.scale)));
       const all = lines.flat().filter((v): v is number => v != null);
       if (!all.length) continue;
@@ -56,10 +57,10 @@ export class Charts {
     this.length = length;
     this.at(0);
   }
-  private length = 0;
+  private length = 0; private unit = "m";
   at(i: number) {
     const x = L + (i / this.n) * (W - L - R);
-    this.place.textContent = `${Math.round((i / this.n) * this.length)} m`;
+    this.place.textContent = `${((i / this.n) * this.length).toFixed(this.unit === "m" ? 0 : 1)} ${this.unit}`;
     for (const r of this.rows) {
       r.cursor.setAttribute("x1", String(x));
       r.cursor.setAttribute("x2", String(x));

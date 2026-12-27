@@ -1,5 +1,5 @@
 // Watching a recorded lap: play, pause, jump, slow motion, and curves next to the picture. No simulation runs.
-import { profile, sectors, type Profile } from "./compare.ts";
+import { byTime, profile, sectors, type Profile } from "./compare.ts";
 import { OUTCOMES, REASONS, lapTime } from "./format.ts";
 import type { Renderer } from "./scene.ts";
 import type { Settings } from "./settings.ts";
@@ -20,7 +20,9 @@ export class Viewer {
   private more = h("button", { "aria-pressed": false, onclick: () => this.split(!this.wide) }, "Curves");
   private charts = new Charts();
   private table = h("div.sectors");
-  private side = h("aside", { hidden: true }, this.charts.el, this.table);
+  private axis = h("button.axis", { onclick: () => { this.timed = !this.timed; this.curves(); } });
+  private side = h("aside", { hidden: true }, this.axis, this.charts.el, this.table);
+  private timed = false; private seconds = 1;
   readonly el = h("div.viewer", this.side, h("div.controls", this.play, this.bar, this.clock, this.rate, this.more, h("button.primary", { onclick: () => this.done() }, "Close")));
   private show!: Show; private p: Profile[] = [];
   private t = 0; private k = 2; private playing = true; private then = 0; private raf = 0; private wide = false; private i = 0;
@@ -47,13 +49,13 @@ export class Viewer {
     this.done = done;
     const { course } = s, from = s.from ?? 0, points = (t: Trace) => { const c = t.rec.columns, out: number[] = []; for (let i = 0; i < t.n; i += 3) out.push(c.x[i], c.y[i]); return out; };
     this.renderer.load(course);
-    const color = s.driver === "you" ? COLORS.you : COLORS.other;
     this.renderer.paths([...(s.other ? [{ points: points(s.other), color: 0x4fd0e6 }] : []), { points: points(s.main), color: s.driver === "you" ? 0xff7a5c : 0x4fd0e6 }]);
     this.hud.course(course);
     this.hud.clear();
     this.p = [profile(s.main, course.length, N, from), ...(s.other ? [profile(s.other, course.length, N)] : [])];
-    const ends = course.splits.map((g) => course.gates[g][0]), laps = [{ name: s.names[0], color, p: this.p[0] }, ...(s.other ? [{ name: s.names[1], color: COLORS.other, p: this.p[1] }] : [])];
-    this.charts.set(laps, course.length, ends, (i) => { const t = this.p[0].t[i]; if (t != null) { this.pause(); this.go(from + t); } });
+    const laps = [{ name: s.names[0] }, ...(s.other ? [{ name: s.names[1] }] : [])];
+    this.timed = false;
+    this.curves();
     const v = (z: number | null) => (z == null ? "–" : (z * 3.6).toFixed(0));
     this.table.replaceChildren(h("table", h("thead", h("tr", h("th", ""), ...laps.flatMap((l) => [h("th", l.name), h("th", "top"), h("th", "slowest")]))),
       h("tbody", ...sectors(course, [this.p[0], this.p[1] ?? null]).map((r) => h("tr", h("th", { scope: "row" }, `Sector ${r.sector}`), ...laps.flatMap((_, k) => [h("td", lapTime(r.time[k])), h("td", v(r.top[k])), h("td", v(r.slowest[k]))]))))),
@@ -67,6 +69,15 @@ export class Viewer {
     this.go(0);
     const loop = () => { this.raf = requestAnimationFrame(loop); this.frame(); };
     loop();
+  }
+  /** Against the place on the road, or against time. */
+  private curves() {
+    const { course, main, other, names, driver, from = 0 } = this.show, color = driver === "you" ? COLORS.you : COLORS.other;
+    this.axis.textContent = this.timed ? "Show by distance" : "Show by time";
+    this.seconds = Math.max(main.duration - from, other?.duration ?? 0);
+    const p = this.timed ? [byTime(main, this.seconds, N, from), ...(other ? [byTime(other, this.seconds, N)] : [])] : this.p;
+    const laps = p.map((q, k) => ({ name: names[k], color: k ? COLORS.other : color, p: q })), ends = this.timed ? [] : course.splits.map((g) => course.gates[g][0]);
+    this.charts.set(laps, this.timed ? this.seconds : course.length, this.timed ? "s" : "m", ends, (i) => { const t = p[0].t[i]; if (t != null) { this.pause(); this.go(from + t); } });
   }
   close() {
     if (!this.running) return;
@@ -111,7 +122,7 @@ export class Viewer {
     this.hud.update({ time: this.t >= m.duration && meta.lap_time != null && meta.outcome === "finished" ? meta.lap_time : Math.max(0, lapT), gap: other != null && a[this.i] != null ? a[this.i]! - other : null, best: null, bestLabel: "", sector: Math.min(sector, s.course.splits.length), sectors: s.course.splits.length,
       valid, reason: REASONS[meta.reason ?? ""] ?? "", car, ghost: s.other && over < 1 ? s.other.pose(ghostT) : null, reverse: false, lap: s.lap ?? null, note: `${s.names[0]} ${meta.outcome === "finished" ? lapTime(meta.lap_time) : ""}` });
     this.hud.say(ended ? OUTCOMES[meta.outcome] : "", "warn");
-    this.charts.at(this.i);
+    this.charts.at(this.timed ? Math.max(0, Math.min(N, Math.round((lapT / this.seconds) * N))) : this.i);
     this.bar.value = String(this.t);
     this.clock.textContent = `${lapTime(this.t)} / ${lapTime(m.duration)}`;
     this.sound(car, this.playing && RATES[this.k] === 1);

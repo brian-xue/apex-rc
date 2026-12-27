@@ -26,7 +26,7 @@ After setup the game runs offline.
 | Esc or P | pause (the lap no longer counts) |
 | C, mouse wheel | camera turns with the car, zoom |
 
-A standard gamepad works without setup: left stick, triggers, B for reverse, Y to retry. In the settings you can calibrate any other device that the browser shows as a game controller, such as an RC transmitter on a USB simulator cable, and change keys, dead zones, sound and camera.
+A standard gamepad works without setup: left stick, triggers, B for reverse, Y to retry. In the settings you can switch to mouse steering, calibrate any other device that the browser shows as a game controller, such as an RC transmitter on a USB simulator cable, and change keys, dead zones, sound and camera.
 
 Tested so far: keyboard in Chrome on an Apple Silicon Mac, and a simulated game controller with the axes of an RC transmitter. No real gamepad or transmitter has been tried yet.
 
@@ -44,7 +44,7 @@ A full pedal asks for 50 % of the grip. Settings let you raise that, but braking
 - **Watch**: an AI drives, you look. Pause, jump, slow motion, curves.
 - **Records**: every lap you drove. Replay it, delete it, or export it as CSV and JSON in the telemetry format of the research project.
 
-After a race, *Compare laps* shows both cars on the road and speed, steering, acceleration and gap at the same place on the track.
+After a race, *Compare laps* shows both cars on the road and speed, steering, acceleration and gap at the same place on the track, or against time.
 
 **Opponents.** Easy to Expert are controllers and speed plans [chosen from measured laps](docs/levels.md) for each track, direction and road, at least 3 % apart. *Custom* lets you choose controller, learned policy, racing line, speed plan and MPC weights. You can also [write your own controller](docs/controllers.md). An AI drives its lap before the countdown. If it crashes, its ghost ends there, and there is no time to beat.
 
@@ -82,5 +82,7 @@ node e2e/drive.mjs lap                         # with the game running: drives C
 node e2e/loop.mjs                              # clicks through every mode and screen, without network
 node e2e/devices.mjs                           # settings, calibration and driving with a made-up transmitter
 ```
+
+`uv run python -m backend.race.verify var/replays/*.gz` drives recorded laps again from their commands and reports the first difference, if there is one.
 
 Data goes to `var/` (or `CAR_GAME_HOME`).

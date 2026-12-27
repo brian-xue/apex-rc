@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { profile, sectors } from "./compare.ts";
+import { byTime, profile, sectors } from "./compare.ts";
 import { Trace } from "./timeline.ts";
 import type { Course, Recording } from "./types.ts";
 
@@ -35,4 +35,10 @@ test("sectors", () => {
   assert.equal(s.length, 2);
   assert.ok(Math.abs(s[0].time[0]! - 3) < 0.02 && Math.abs(s[1].time[1]! - 8.75) < 0.02);
   assert.deepEqual(s[1].top, [10, 8]);
+});
+test("against time, a shorter lap ends earlier", () => {
+  const a = byTime(lap(10), 12.5, 100), b = byTime(lap(8), 12.5, 100);
+  assert.equal(a.speed[40], 10);
+  assert.equal(a.speed[90], null);
+  assert.ok(b.speed[99] != null);
 });

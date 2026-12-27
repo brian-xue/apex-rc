@@ -42,6 +42,8 @@ export function pedal(p: PadProfile["throttle"], pad: Pick<Gamepad, "axes" | "bu
 
 export class Input {
   private down = new Set<string>();
+  /** What the player steers with. */
+  get source(): string { return this.settings.device === "mouse" ? "mouse" : this.settings.device === "auto" && this.padId ? this.padId.slice(0, 120) : "keyboard"; }
   private mouse = { x: 0, throttle: 0, brake: 0, seen: false };
   private gear: "F" | "R" = "F";
   private padId: string | null = null;

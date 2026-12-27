@@ -21,7 +21,7 @@ try {
   const gpu = await page.evaluate(() => { const g = document.createElement("canvas").getContext("webgl2"), e = g?.getExtension("WEBGL_debug_renderer_info"); return e ? g.getParameter(e.UNMASKED_RENDERER_WEBGL) : "none"; });
   console.log("renderer:", gpu);
   if (what === "lap") {
-    await page.evaluate(() => carGame.autopilot());
+    await page.evaluate(() => carGame.autopilot({ v: 7, lateral: 3.5 }));
     await page.getByRole("button", { name: "Start race" }).click();
     await driving();
     await page.evaluate(() => carGame.perf.reset());

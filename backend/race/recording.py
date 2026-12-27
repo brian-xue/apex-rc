@@ -12,7 +12,7 @@ from ..simulation.clock import DT
 
 VERSION = 1
 COLUMNS = ("x", "y", "yaw", "steer", "speed", "slip", "yaw_rate", "accel", "station", "under", "tires_in", "flags", "cmd_steer", "cmd_accel")
-DIGITS = (4, 4, 5, 4, 4, 4, 4, 3, 3, 0, 0, 0, 5, 4)
+DIGITS = (4, 4, 5, 4, 4, 4, 4, 3, 3, 0, 0, 0, None, None)  # commands are exact: from them the lap can be driven again
 VALID, ON_ROUTE, REVERSE, FALLBACK = 1, 2, 4, 8  # bits of ``flags``
 MAX_TICKS = 15 * 60 * 100
 
@@ -42,7 +42,7 @@ def pack(table: np.ndarray, meta: dict) -> bytes:
     """gzip'd JSON: {"v", "meta", "dt", "columns": {name: [...]}}. Browsers unpack it on their own."""
     t = table.copy()
     t[:, 2] = np.unwrap(t[:, 2])
-    cols = {n: (np.round(c, d) if d else c.astype(int)).tolist() for n, d, c in zip(COLUMNS, DIGITS, t.T)}
+    cols = {n: (c if d is None else np.round(c, d) if d else c.astype(int)).tolist() for n, d, c in zip(COLUMNS, DIGITS, t.T)}
     return gzip.compress(json.dumps(dict(v=VERSION, dt=DT, meta=meta, columns=cols), separators=(",", ":")).encode(), 5)
 
 
