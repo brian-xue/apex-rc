@@ -121,7 +121,8 @@ try {
   await click("Drive on");
   await p.evaluate(() => { globalThis.driveOn = true; });
   await p.waitForFunction((k) => carGame.game.newest.phase === "driving" && carGame.game.newest.tick > k + 50, tick, { timeout: 10000 });
-  console.log("the whole loop works; problems:", problems.length ? problems : "none", pauses ? `; ${pauses} pauses, because this computer is too slow` : "");
+  assert.deepEqual(problems, [], "errors in the page");
+  console.log("the whole loop works; problems: none", pauses ? `; ${pauses} pauses, because this computer is too slow` : "");
 } catch (e) {
   await shot("failed");
   console.log(problems, (await p.locator(".overlay").innerText().catch(() => "")).slice(0, 300));
