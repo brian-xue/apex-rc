@@ -59,6 +59,7 @@ export class Game {
     this.renderer.load(course);
     this.hud.course(course);
     this.attempt = p.attempt;
+    this.input.clear(); // keys that were used in the menu do not drive
     this.fresh();
     this.live = new net.Live((m) => this.hear(m), (why) => { if (this.running) { this.close(); this.on.onFailure(why); } }, () => this.live?.tell("start"));
     this.running = true;

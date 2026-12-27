@@ -79,7 +79,7 @@ export class Input {
     this.enabled = true;
   }
   private button(e: PointerEvent, v: number) {
-    if (!this.enabled || this.settings.device !== "mouse" || (e.target as HTMLElement).closest?.("button")) return;
+    if (v && (!this.enabled || this.settings.device !== "mouse" || (e.target as HTMLElement).closest?.("button"))) return; // a release always counts
     if (e.button === 0) this.mouse.throttle = v;
     if (e.button === 2) this.mouse.brake = v;
     this.onEdge();
@@ -89,15 +89,17 @@ export class Input {
     return null;
   }
   private key(e: KeyboardEvent, down: boolean) {
-    if (!this.enabled || e.metaKey || e.ctrlKey || e.altKey) return;
-    const a = this.action(e.code);
-    if (!a) return;
+    if (!down && e.key === "Meta") this.clear(); // macOS does not tell which keys were released while Command was down
+    if (down && (e.metaKey || e.ctrlKey || e.altKey)) return;
+    const a = this.action(e.code), drives = a === "left" || a === "right" || a === "throttle" || a === "brake";
+    // Also while a panel is open: a key that is released there must not steer after the restart, and one that is held there must.
+    if (drives && down) this.down.add(e.code);
+    if (drives && !down) this.down.delete(e.code);
+    if (!this.enabled || !a) return;
     e.preventDefault();
     if (e.repeat) return;
     if (a === "retry" || a === "pause" || a === "camera") { if (down) this.onAction(a); return; }
-    if (a === "reverse") { if (down) this.gear = this.gear === "F" ? "R" : "F"; }
-    else if (down) this.down.add(e.code);
-    else this.down.delete(e.code);
+    if (a === "reverse" && down) this.gear = this.gear === "F" ? "R" : "F";
     this.onEdge();
   }
   private held(a: Action) { return this.settings.keys[a].some((k) => this.down.has(k)) ? 1 : 0; }

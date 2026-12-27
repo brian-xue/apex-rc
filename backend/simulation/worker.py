@@ -103,8 +103,11 @@ class Race:
 
         if m.get("attempt") != self.id or m.get("seq", 0) <= self.ack:
             return
-        self.pending.append(Intent.of(m))
-        self.ack, self.heard = m["seq"], perf_counter()
+        intent, now = Intent.of(m), perf_counter()
+        if self.phase != "driving" or self.due - now > self.dt:
+            self.pending.clear()  # the car waits, in the countdown or after a pause: only what is held at the end of it counts
+        self.pending.append(intent)
+        self.ack, self.heard = m["seq"], now
 
     def suspend(self, why: str):
         if self.phase in ("driving", "countdown"):
