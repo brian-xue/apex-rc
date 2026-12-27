@@ -1,0 +1,296 @@
+"""HTTP and WebSocket for one player on this computer.
+
+    GET  /v1/catalog                      tracks, opponents, settings, versions
+    GET  /v1/tracks/{name}/preview        the shape of a track, for the menu
+    GET  /v1/assets/{kind}/{id}           a course, ghost or replay. It never changes
+    POST /v1/attempts                     prepare a race -> {"attempt", "status"}
+    GET  /v1/results/{replay}/telemetry   a lap as CSV and JSON, in the format of the research project
+    GET  /v1/attempts/{id}                its status and, once ready, everything the client has to load
+    WS   /v1/live                         input up, states and events down
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import re
+import secrets
+from typing import Literal
+from urllib.parse import urlsplit
+
+import numpy as np
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
+
+from ..paths import MAPS, REPO, asset
+from ..records.export import export
+from ..records.store import Store
+from .link import Link
+
+STATIC = REPO / "backend/service/static"
+LOCAL = {"127.0.0.1", "localhost", "[::1]"}
+
+
+class DriverOrder(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    controller: str = "slip-mpc"
+    seed: int | None = None
+    line: str = "L0"
+    v_cap: float = 8.4
+    a_acc: float = 4.0
+    a_dec: float = 4.0
+    a_lat: float = 4.93906
+    weights: dict[str, float] | None = None
+
+
+class Opponent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    level: str | None = None
+    driver: DriverOrder | None = None
+    replay: str | None = Field(None, pattern="^[0-9a-f]{16}$")
+
+
+class Order(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["race", "practice", "personal", "watch"] = "race"
+    track: str = "Austin"
+    direction: Literal["forward", "reverse"] = "forward"
+    grip: float = Field(1.0, ge=0.4, le=1.2)
+    handling: Literal["simulation", "simcade"] = "simulation"
+    power: float = Field(0.5, ge=0.3, le=0.9)  # share of the grip that a full pedal asks for
+    device: str = Field("", max_length=120)  # what the player steers with, for the history
+    opponent: Opponent | None = None
+
+
+class Game:
+    """The state the service keeps: one simulation process, one race, one player."""
+
+    def __init__(self):
+        self.catalog: dict | None = None
+        self.ready = asyncio.Event()
+        self.order: dict = {}
+        self.status: dict = {}
+        self.player: Player | None = None
+        self.store = Store()
+        self.link = Link(self.heard)
+        self.saving: set[asyncio.Task] = set()
+
+    def prepare(self, order: Order) -> dict:
+        d = order.model_dump()
+        d["opponent"] = {k: v for k, v in (d["opponent"] or {}).items() if v is not None}
+        if (z := d["opponent"].get("driver")) is not None and z.get("weights") is None:
+            z.pop("weights")
+        if d["mode"] == "personal":
+            best = self.store.best_of(d)
+            if best is None:
+                raise HTTPException(409, "There is no valid lap of yours under these conditions yet. Race or practise first.")
+            d["opponent"] = {"replay": best["replay"]}
+        elif d["mode"] != "practice" and not d["opponent"]:
+            raise HTTPException(422, "Choose an opponent")
+        d["attempt"] = secrets.token_hex(4)
+        self.order, self.status = d, dict(attempt=d["attempt"], status="preparing", text="Loading")
+        self.link.send("prepare", d)
+        return self.status
+
+    def heard(self, m: tuple):
+        """A message from the simulation, in the event loop."""
+        kind = m[0]
+        if kind == "state":
+            if self.player:
+                self.player.state(m[1])
+        elif kind == "event":
+            if self.player:
+                self.player.event(m[1])
+        elif kind == "result":
+            t = asyncio.create_task(self.save(m[1], m[2], m[3]))
+            self.saving.add(t)
+            t.add_done_callback(self.saving.discard)
+        elif kind == "restarted":
+            self.status = dict(self.status, attempt=m[1])
+            if self.player:
+                self.player.event(dict(v=1, type="restarted", attempt=m[1], key=m[2]))
+        elif kind == "ready":
+            self.catalog = m[1]
+            self.ready.set()
+        elif kind == "status" and self.status.get("attempt") == m[1]:
+            self.status = dict(self.status, text=m[2])
+        elif kind == "prepared" and self.status.get("attempt") == m[1]["attempt"]:
+            self.status = dict(status="ready", **m[1], best=self.store.best(m[1]["record_class"]))
+        elif kind == "failed" and self.status.get("attempt") == m[1]:
+            self.status = dict(self.status, status="failed", text=m[2])
+        elif kind == "died":
+            self.status = dict(self.status, status="failed", text="The simulation has stopped. Restart car-game.")
+            if self.player:
+                self.player.event(dict(v=1, type="event", event="died"))
+
+    async def save(self, attempt: str, meta: dict, table: np.ndarray):
+        try:
+            out = await asyncio.to_thread(self.store.add, attempt, meta, table)
+        except Exception as e:  # noqa: BLE001 - disk full, for example: the player keeps the old best and is told
+            out = dict(saved=False, error=str(e))
+        if self.player:
+            self.player.event(dict(v=1, type="saved", attempt=attempt, **out))
+
+    def close(self):
+        self.link.close()
+        self.store.close()
+
+
+class Player:
+    """The one WebSocket. Only the newest state waits to be sent; events wait in order."""
+
+    def __init__(self, socket: WebSocket):
+        self.socket, self.latest, self.events, self.wake = socket, None, [], asyncio.Event()
+
+    def state(self, text: str):
+        self.latest = text
+        self.wake.set()
+
+    def event(self, m: dict):
+        if self.latest is not None:  # what happened before the event is told before it
+            self.events.append(self.latest)
+            self.latest = None
+        self.events.append(json.dumps(m))
+        self.wake.set()
+
+    async def send_forever(self):
+        while True:
+            await self.wake.wait()
+            self.wake.clear()
+            events, self.events, latest, self.latest = self.events, [], self.latest, None
+            for text in (*events, *([latest] if latest else [])):
+                await self.socket.send_text(text)
+
+
+def _local(host: str | None) -> bool:
+    return bool(host) and re.sub(r":\d+$", "", host) in LOCAL
+
+
+def _allowed(headers) -> bool:
+    """Only the page this service serves. A website open in another tab may neither read nor drive."""
+    if not _local(headers.get("host")):
+        return False
+    origin = headers.get("origin")
+    return origin is None or urlsplit(origin).netloc == headers.get("host")
+
+
+def create() -> FastAPI:
+    @contextlib.asynccontextmanager
+    async def life(app: FastAPI):
+        app.state.game = Game()
+        yield
+        app.state.game.close()
+
+    app = FastAPI(title="car-game", lifespan=life, docs_url=None, redoc_url=None, openapi_url="/v1/openapi.json")
+
+    @app.middleware("http")
+    async def only_local(request: Request, call_next):
+        if not _allowed(request.headers):
+            return JSONResponse(dict(detail="only from this computer"), 403)
+        return await call_next(request)
+
+    def game() -> Game:
+        return app.state.game
+
+    @app.get("/v1/ready")
+    async def ready():
+        return dict(ready=game().ready.is_set())
+
+    @app.get("/v1/catalog")
+    async def catalog():
+        await game().ready.wait()
+        return game().catalog
+
+    @app.get("/v1/tracks/{name}/preview")
+    async def preview(name: str):
+        await game().ready.wait()
+        if name not in {t["name"] for t in game().catalog["tracks"]}:
+            raise HTTPException(404, "unknown track")
+        f = MAPS / name / f"{name}_centerline.csv"
+        if not f.is_file():
+            raise HTTPException(404, "this map is not installed")
+        p = np.loadtxt(f, delimiter=",", comments="#", usecols=(0, 1))[::4]
+        return dict(points=np.round(p, 2).ravel().tolist(), length=round(float(np.hypot(*np.diff(np.r_[p, p[:1]], axis=0).T).sum()), 1))
+
+    @app.get("/v1/assets/{kind}/{name}")
+    async def assets(kind: str, name: str):
+        try:
+            f = asset(kind, name)
+        except ValueError as e:
+            raise HTTPException(404, "no such asset") from e
+        if not f.is_file():
+            raise HTTPException(404, "no such asset")
+        return FileResponse(f, media_type="application/json", headers={"Content-Encoding": "gzip", "Cache-Control": "public, max-age=31536000, immutable"})
+
+    @app.post("/v1/attempts")
+    async def attempts(order: Order):
+        await game().ready.wait()
+        return game().prepare(order)
+
+    @app.get("/v1/attempts/{attempt}")
+    async def attempt(attempt: str):
+        s = game().status
+        if s.get("attempt") != attempt:
+            raise HTTPException(404, "another race has been started since")
+        return s
+
+    @app.get("/v1/results")
+    async def results(limit: int = 200):
+        return dict(results=game().store.history(min(max(limit, 1), 1000)))
+
+    @app.delete("/v1/results/{replay}")
+    async def forget(replay: str):
+        if not game().store.remove(replay):
+            raise HTTPException(404, "no such lap")
+        return dict(removed=True)
+
+    @app.get("/v1/results/{replay}/telemetry")
+    async def telemetry(replay: str):
+        try:
+            data = asset("replays", replay).read_bytes()
+        except (ValueError, OSError) as e:
+            raise HTTPException(404, "no such lap") from e
+        try:
+            name, z = await asyncio.to_thread(export, data)
+        except (ValueError, KeyError, OSError) as e:
+            raise HTTPException(422, "the recording is damaged") from e
+        return Response(z, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}.zip"'})
+
+    @app.websocket("/v1/live")
+    async def live(ws: WebSocket):
+        if not _allowed(ws.headers):
+            return await ws.close(4403, "only from this computer")
+        await ws.accept()
+        g = game()
+        if g.player is not None:
+            return await ws.close(4409, "The game is already open in another window")
+        me, mine = Player(ws), g.order.get("attempt")
+        g.player = me
+        sender = asyncio.create_task(me.send_forever())
+        try:
+            while True:
+                m = json.loads(await ws.receive_text())
+                kind = m.get("type") if isinstance(m, dict) else None
+                if kind == "input":
+                    g.link.send("input", m)
+                elif kind == "ping":
+                    me.event(dict(v=1, type="pong", t=m.get("t")))
+                elif kind in ("start", "resume"):
+                    g.link.send(kind)
+                elif kind == "leave":
+                    g.link.send(kind, mine)
+                elif kind in ("restart", "suspend"):
+                    g.link.send(kind, str(m.get("key" if kind == "restart" else "reason", ""))[:40])
+        except (WebSocketDisconnect, json.JSONDecodeError, RuntimeError):
+            pass
+        finally:
+            sender.cancel()
+            g.player = None
+            g.link.send("leave", mine)  # the page starts anew after a lost connection; laps of a practice are saved
+
+    if STATIC.is_dir():
+        app.mount("/", StaticFiles(directory=STATIC, html=True))
+    return app

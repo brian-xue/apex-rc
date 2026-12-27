@@ -1,0 +1,228 @@
+"""Rules, timing and ghosts, on the real Austin."""
+
+import math
+
+import numpy as np
+import pytest
+
+from backend.adapters.pilot import lines, reference
+from backend.adapters.pilot.drivers import DriverSpec, PilotDriver
+from backend.race import course, ghosts
+from backend.race.attempt import Attempt
+from backend.race.event import Event
+from backend.race.recording import COLUMNS, ArrivalTimes, pack, unpack
+from backend.race.timing import LapTimer
+from backend.race.verify import redrive
+
+DT = 0.01
+
+
+@pytest.fixture(scope="module")
+def austin():
+    return course.load("Austin")
+
+
+def walk(c, path, speed=8.0, t0=0.0):
+    """A point that follows ``path`` through the timer: (timer, crossings)."""
+    path = np.asarray(path)
+    s = np.r_[0, np.cumsum(np.hypot(*np.diff(path, axis=0).T))]
+    q = np.arange(0, s[-1], speed * DT)
+    p = np.c_[np.interp(q, s, path[:, 0]), np.interp(q, s, path[:, 1])]
+    t = LapTimer(c)
+    t.reset(*p[0])
+    out = []
+    for k in range(len(p) - 1):
+        d = c.tree.query(p[k + 1])[0]
+        if (z := t.step(*p[k], *p[k + 1], t0 + k * DT, DT, d < c.half_width + 0.2)) is not None:
+            out.append(z)
+    return t, out
+
+
+def along(c, a, b, offset=0.0):
+    """Points along the road from station ``a`` to ``b`` [m] after the start, ``offset`` to the left of the middle."""
+    i = np.arange(round(a / c.center.ds), round(b / c.center.ds), 1 if b > a else -1) + round(c.s0 / c.center.ds)
+    i %= len(c.points)
+    return c.points[i] + offset * c.normal[i]
+
+
+@pytest.mark.parametrize("offset", [-1.1, 0.0, 1.1])
+def test_a_lap_on_any_line_crosses_every_gate(austin, offset):
+    c = austin
+    t, z = walk(c, np.r_[along(c, 0, c.length + 3, offset)])
+    assert [q.gate for q in z] == list(range(1, len(c.gates)))
+    assert not t.missed and np.all(np.diff([q.time for q in z]) > 0)
+
+
+def test_crossing_time_is_interpolated(austin):
+    g, t = austin.gates[1], LapTimer(austin)
+    t.reset(*along(austin, 0, 1)[0])
+    t.progress, t.i = g.s, int(austin.center.idx(austin.s0 + g.s))
+    t._s = float(austin.center.s[t.i])
+    z = t.step(g.x - 0.03 * g.c, g.y - 0.03 * g.n, g.x + 0.05 * g.c, g.y + 0.05 * g.n, 12.34, DT, True)
+    assert z.time == pytest.approx(12.34375, abs=1e-9)
+
+
+def test_driving_backwards_never_counts(austin):
+    c = austin
+    t, z = walk(c, np.r_[along(c, 0, -60), along(c, -60, 30)])  # back over the line, then forward over it again
+    assert [q.gate for q in z] == [1, 2] and not t.missed
+    t, z = walk(c, along(c, 0, -c.length - 20))
+    assert not z
+
+
+def test_a_shortcut_is_noticed_and_cannot_win(austin):
+    c = austin
+    # across the infield between two parts of the road that lie close together but far apart in the lap
+    near = [(i, j) for i, js in enumerate(c.tree.query_ball_point(c.points[::10], 14.0)) for j in js if 30 / c.center.ds < j - 10 * i < c.center.n / 3]
+    i, j = near[0]
+    a, b = (10 * i) * c.center.ds - c.s0, j * c.center.ds - c.s0
+    t, z = walk(c, np.r_[along(c, 0, a), along(c, b, c.length + 2)])
+    assert t.missed
+    assert len(z) < len(c.gates) - 1
+    assert z[-1].gate == len(c.gates) - 1  # the lap can still be closed, without credit
+
+
+def test_wide_over_the_finish_line_goes_round_again(austin):
+    c = austin
+    t, z = walk(c, np.r_[along(c, 0, c.length - 5), along(c, c.length - 5, c.length + 9, 3.2), along(c, c.length + 9, c.length + 20)])
+    assert t.missed and z[-1].gate < len(c.gates) - 1 and t.next == len(c.gates) - 1
+
+
+def cruise(a, seconds, steer=0.0, accel=0.0):
+    for _ in range(round(seconds / DT)):
+        if a.outcome is None:
+            a.tick(steer, accel)
+    return a
+
+
+def test_wall_ends_the_run(austin):
+    a = cruise(Attempt(austin, Event()), 3.0, steer=0.1)
+    assert a.outcome == "wall" and a.lap_time is None
+    assert a.recording.n == a.k + 1
+
+
+def test_four_tires_off_marks_the_lap_and_the_car_drives_on(austin):
+    a = Attempt(austin, Event())
+    g = austin.gravel[0].representative_point()
+    a.vehicle.state[:2] = g.x, g.y
+    a.timer.reset(g.x, g.y)
+    a.tick(0.0, 0.0)
+    assert a.outcome is None and not a.valid and a.invalid_reason == "off_track" and a.invalid_at == 1
+    assert [e["event"] for e in a.take_events()] == ["invalid"]
+    assert a.under == [3, 3, 3, 3]
+    v = a.vehicle.state[3]
+    cruise(a, 0.5)
+    assert a.vehicle.state[3] < v - 1.5 or a.outcome == "wall"
+
+
+def test_partly_off_is_allowed(austin):
+    a = Attempt(austin, Event())
+    k = int(austin.center.idx(austin.s0 + 50))  # in a corner without walls
+    x, y = austin.points[k] - (austin.half_width + 0.08) * austin.normal[k]
+    a.vehicle.state[:5] = x, y, 0.0, 3.0, austin.center.psi[k]
+    a.timer.reset(x, y)
+    a.tick(0.0, 0.0)
+    assert 0 < a.tires_in < 4 and a.valid
+
+
+@pytest.fixture(scope="module")
+def ghost(tmp_path_factory):
+    with pytest.MonkeyPatch.context() as m:
+        m.setenv("CAR_GAME_HOME", str(tmp_path_factory.mktemp("home")))
+        yield ghosts.obtain(Event(), DriverSpec()), ghosts.obtain(Event(), DriverSpec())
+
+
+def test_the_ai_drives_the_research_lap(austin, ghost):
+    (_, table, meta), (_, again, _) = ghost
+    ref = reference.session("Austin", 1.0)
+    assert meta["outcome"] == "finished" and meta["valid"] and meta["solver_fallbacks"] == 0
+    assert meta["lap_time"] == pytest.approx(ref.time, abs=0.1)
+    n = min(len(table), len(ref.states))
+    assert np.abs(table[: n - 5, :2] - ref.states[: n - 5, :2]).max() < 1e-3
+    assert (table == again).all()  # the second one came from the cache
+    assert sum(np.diff([0, *meta["splits"]])) == pytest.approx(meta["lap_time"], abs=1e-9)
+
+
+def test_gap_to_the_ghost_is_its_own_time(ghost):
+    _, table, meta = ghost[0]
+    at = ArrivalTimes(table)
+    for k in (100, 2000, 5000):
+        assert at.at(table[k, COLUMNS.index("station")]) == pytest.approx(k * DT, abs=1e-3)
+    assert at.at(1e4) is None and at.at(-5) is None
+    half = ArrivalTimes(table[:3000])  # a ghost that crashed
+    assert half.at(table[4000, COLUMNS.index("station")]) is None
+
+
+def test_recordings_survive_a_round_trip_and_notice_damage(ghost):
+    _, table, meta = ghost[0]
+    d = pack(table, meta)
+    t, m = unpack(d)
+    assert np.allclose(t, table, atol=1e-3) and m == meta
+    with pytest.raises(Exception):
+        unpack(d[: len(d) // 2])
+
+
+def test_a_failing_ai_is_shown_as_it_is():
+    """0.6 grip, Phase I plan: SlipMPC is known to hit a wall here. The game drives the same accident at the same tick."""
+    e = Event(grip=0.6)
+    d = PilotDriver(DriverSpec(), "Austin", "forward")
+    a = ghosts.drive(e, d, 200)
+    ref = reference.session("Austin", 0.6)
+    assert (a.outcome, ref.outcome) == ("wall", "wall_collision")
+    assert abs(a.k - round(ref.time / DT)) <= 1
+
+
+def test_start_is_steady_and_the_same_for_all(austin):
+    s = lines.start_state("Austin", "forward", 1.0).state
+    assert s[0] == pytest.approx(-0.359891, abs=1e-5) and s[1] == pytest.approx(-0.635792, abs=1e-5) and s[3] == pytest.approx(8.4)
+    assert abs(austin.gates[0].ahead(s[0], s[1])) < 1e-9
+    a = cruise(Attempt(austin, Event()), 0.2)
+    assert abs(math.remainder(a.vehicle.state[4] - s[4], 2 * math.pi)) < 0.01
+
+
+def test_practice_keeps_its_fastest_lap(tmp_path, monkeypatch):
+    """Two laps and a bit, then the player leaves: the recording is the faster lap alone, from line to line."""
+    from backend.race.recording import COLUMNS
+    from backend.records.store import Store
+    from backend.simulation.worker import Race
+    from tools.bot import Bot, Keys, lap
+
+    monkeypatch.setenv("CAR_GAME_HOME", str(tmp_path))
+    sent = []
+    r = Race(dict(attempt="p", mode="practice", track="Austin", direction="forward", grip=1.0, handling="simcade", power=0.5), sent.append)
+    a = lap(Keys(Bot(r.course.drawing(), 4.0, 7.0, 3.4)), r.attempt, "simcade", limit_s=175.0)
+    assert a.outcome is None and len(a.laps) == 2 and all(z["valid"] for z in a.laps), a.laps
+    r.phase = "driving"
+    r.work.extend([0.001] * 70_000)
+    assert len(r.work) == 60_000
+    r.put_away()
+    r.put_away()
+    (kind, _, meta, table), = [m for m in sent if m[0] == "result"]
+    best = min(a.laps, key=lambda z: z["time"])
+    assert (meta["outcome"], meta["valid"], meta["lap_time"], meta["lap"]) == ("finished", True, best["time"], best["lap"])
+    assert -0.01 <= meta["offset"] <= 0.0
+    assert (len(table) - 1) * 0.01 == pytest.approx(best["time"], abs=0.011)
+    if best["lap"] == 1:
+        assert redrive(*unpack(pack(table, meta)))["same"]
+    s = table[:, COLUMNS.index("station")]
+    assert s[0] < 0.2 and s[-1] == pytest.approx(r.course.length, abs=0.2) and (np.diff(s) > -0.01).all()
+    store = Store()
+    out = store.add("p", meta, table)
+    assert out["saved"] and not out["best"]  # practice never counts as a record
+    h = store.history(5)[0]
+    assert h["valid"] and h["laps"] == 2 and h["lap_time"] == best["time"]
+    store.close()
+
+
+def test_a_recording_can_be_driven_again():
+    """From its commands alone, stored and read back: the same lap to the last digit kept. A changed command is found where it was."""
+    from tools.bot import Bot, Keys, lap
+
+    c = course.load("Spielberg", "forward")
+    a = lap(Keys(Bot(c.drawing(), 4.0, 7.0, 3.4)), Attempt(c, Event("Spielberg")), "simcade")
+    table, meta = unpack(pack(a.recording.table, dict(a.summary(), event=a.event.identity())))
+    r = redrive(table, meta)
+    assert r["same"] and r["ticks"] == len(table) and r["apart"] < 1e-4 and r["lap_time"] == a.lap_time
+    table[1000, COLUMNS.index("cmd_steer")] += 0.3
+    r = redrive(table, meta)
+    assert not r["same"] and 1000 < r["first"] < 1100

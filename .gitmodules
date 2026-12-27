@@ -1,0 +1,4 @@
+[submodule "vendor/racing"]
+	path = vendor/racing
+	url = https://github.com/brian-xue/residual-rl-mpc-racing
+	shallow = true

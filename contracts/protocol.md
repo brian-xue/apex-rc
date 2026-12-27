@@ -1,0 +1,42 @@
+# Protocol, version 1
+
+Everything is JSON. Positions are map metres, time is seconds or 10 ms ticks (tick 0 is GO), angles are radians counter-clockwise from +x, steering is positive to the left. `null` means that a value does not exist.
+
+## HTTP
+
+| Request | Answer |
+| --- | --- |
+| `GET /v1/ready` | `{"ready": true}` once the simulation process is up |
+| `GET /v1/catalog` | Tracks, directions, road conditions, opponents, controllers, policies, versions |
+| `GET /v1/tracks/{name}/preview` | Outline of a track for the menu |
+| `POST /v1/attempts` | Prepares a race. Body: `mode` (`race`, `practice`, `personal`, `watch`), `track`, `direction`, `grip`, `handling`, `power` (share of the grip that a full pedal asks for), `device` (for the history), `opponent` (`{"level": …}` or `{"driver": {…}}`). Answer: `{"attempt", "status": "preparing"}` |
+| `GET /v1/attempts/{id}` | `preparing` with a `text`, `failed` with a `text`, or `ready` with the ids of course and ghost, the start and the personal best |
+| `GET /v1/assets/{courses\|ghosts\|replays}/{id}` | gzip'd JSON that never changes |
+| `GET /v1/results`, `DELETE /v1/results/{replay}` | Lap history; forget a lap |
+| `GET /v1/results/{replay}/telemetry` | A zip: 50 ms rows and a description in the telemetry format of the research project, and all 10 ms rows |
+
+The service answers only to its own page: `Host` must be this computer and `Origin`, if there is one, must be the service itself.
+
+## WebSocket `/v1/live`
+
+One player at a time. A second connection is closed with code 4409.
+
+To the service:
+
+```json
+{"v": 1, "type": "input", "attempt": "a7", "seq": 92, "steer": 0.24, "throttle": 0.32, "brake": 0, "gear": "F"}
+```
+
+`steer` is -1 (right) to 1 (left), the pedals are 0 to 1, `gear` is `F` or `R`. The newest input counts; a key pressed and released between two ticks still counts for one tick. Inputs of an old attempt or with an old `seq` are ignored. After 150 ms without input the run is suspended.
+
+`{"type": "start"}`, `{"type": "restart", "key": "r1"}`, `{"type": "suspend", "reason": "focus"}`, `{"type": "resume"}`, `{"type": "leave"}`. The same `key` twice is one restart.
+
+From the service:
+
+- `state`, once per tick: the car (`x`, `y`, `yaw`, `delta`, `v_mps`, `slip`, …), `phase` (`countdown`, `driving`, `ended`), `tick`, `ack` (last input used), `gap` to the ghost at the same place on the road (negative: ahead) or `null`, `station_m`, `sector`, `valid`. If the client is slow, older states are dropped, never events.
+- `event`, in order: `split`, `lap`, `invalid` (`off_track`, `missed_checkpoint`, `suspended`), `suspended`, `held`, `resumed`, `end` (`finished`, `wall`, `fault`).
+- `restarted` with the new attempt id, and `saved` with the replay id and whether the lap is a new personal best.
+
+## Recordings
+
+`{"v": 1, "dt": 0.01, "meta": {…}, "columns": {"x": [...], …}}`: one value per tick, the first at GO. `under` packs the materials below the four tires, two bits each (0 asphalt, 1 curb, 2 grass, 3 gravel). `flags`: 1 valid, 2 position fit for comparison, 4 reverse, 8 the controller's solver failed.
