@@ -8,7 +8,7 @@ import zipfile
 import numpy as np
 import pytest
 
-from backend.adapters.pilot.drivers import DriverSpec, own_controllers
+from backend.adapters.pilot.drivers import DriverSpec, PilotDriver, own_controllers
 from backend.paths import REPO, asset
 from backend.race import ghosts
 from backend.race.event import Event, ghost_key
@@ -78,3 +78,22 @@ def test_a_damaged_ghost_is_driven_again_and_a_damaged_lap_is_refused(home):
     with pytest.raises(ValueError, match="damaged"):
         export(good[: len(good) // 2])
     assert json.dumps(m["splits"]) == json.dumps(meta["splits"])
+
+
+def test_the_published_levels():
+    """Every track, direction and road has levels that differ, and the table tells the truth."""
+    import itertools
+
+    from backend.adapters.pilot import lines
+    from backend.race import levels
+    from backend.race.event import GRIPS
+
+    for track, direction, grip in itertools.product(lines.tracks(), lines.DIRECTIONS, GRIPS.values()):
+        z = levels.levels(track, direction, grip)
+        assert len(z) >= 2 and any(q["name"] == "normal" for q in z), (track, direction, grip)
+        assert all(a["time"] / b["time"] >= 1.03 for a, b in itertools.pairwise(z)), z
+        for q in z:
+            DriverSpec(**q["driver"])
+    easy = levels.levels("Spielberg", "reverse", 0.8)[0]
+    a = ghosts.drive(Event("Spielberg", "reverse", 0.8), PilotDriver(DriverSpec(**easy["driver"]), "Spielberg", "reverse"), 200.0)
+    assert a.valid and a.lap_time == pytest.approx(easy["time"], abs=0.002)

@@ -41,7 +41,7 @@ def _config(track: str, direction: str, line: str, plan: dict) -> dict:
 def track_of(track: str, direction: str, line: str = "L0") -> Track:
     """Line, legal region and walls. About 0.6 s the first time."""
     if not installed(track):
-        raise ValueError(f"The map of {track} is not installed. Run: car-game setup --track {track}")
+        raise ValueError(f"The map of {track} is not installed. Run: uv run car-game setup --track {track}")
     return Track(_config(track, direction, line, START_PLAN))
 
 

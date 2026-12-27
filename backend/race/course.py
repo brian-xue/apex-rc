@@ -168,22 +168,25 @@ class Course:
                 gravel.append(self._strip(self._longer(r, -o["gravel_ahead"], o["gravel_after"]), -side * (w + o["gravel_from"]),
                                           -side * (w + o["gravel_to"])))
         legal = self.geometry.legal
-        self.walls = self._barriers()
+        self.walls, self.verges = self._barriers()
         self.curbs = [z for z in curbs if z is not None]
         self.curbs = [z for z in self.curbs if z.difference(legal).area > 0.02]
+        inner = legal.buffer(-o["curb_inside"] - 0.05)  # where two parts of the track touch, the curb of one must not lie across the other
+        self.curbs = [z if z.intersection(inner).area < 0.05 else z.difference(inner) for z in self.curbs]
         # no gravel on the road, in front of a wall, or on another part of the track
         z = unary_union([g for g in gravel if g is not None]) if gravel else Polygon()
         z = z.difference(unary_union([legal.buffer(0.45), *(z.buffer(0.25) for z in self.walls)])).buffer(-0.5).buffer(0.5)
         self.gravel = [g for g in getattr(z, "geoms", [z]) if g.area > 1.5]
         self._paint()
 
-    def _barriers(self, thick: float = 0.13) -> list[Polygon]:
+    def _barriers(self, thick: float = 0.13) -> tuple[list[Polygon], list[Polygon]]:
         """The walls as smooth barriers, for the picture. The contact check keeps the 5 cm cells of the research project; the face of a
-        barrier follows their mean, so what is drawn and what is hit differ by less than a cell."""
+        barrier follows their mean, so what is drawn and what is hit differ by less than a cell. On some maps, most of all Montreal, walls stand
+        closer to the middle than the nominal road edge. There the road ends at the wall, and the second result is the ground behind it."""
         xy, res, ds = self.geometry.wall_xy_kept, self.geometry.res, self.center.ds
         i = self.tree.query(xy)[1]
         d = ((xy - self.points[i]) * self.normal[i]).sum(1)
-        out = []
+        out, behind = [], []
         for side in (1, -1):
             on = d * side > 0
             total, count = (np.bincount(i[on], z, len(self.points)) for z in (d[on], np.ones(on.sum())))
@@ -195,10 +198,14 @@ class Course:
                 if len(r) == len(self.points):
                     r = np.r_[r, r[0]]
                 p, n, face = self.points[r], self.normal[r], (soft[r] - side * res / 2)[:, None]
+                if (side * face < self.half_width).any():
+                    back = side * np.maximum(side * face + thick / 2, self.half_width + 0.04)
+                    z = Polygon(np.r_[p + (face + side * thick / 2) * n, (p + back * n)[::-1]]).buffer(0)
+                    behind += [g.simplify(0.004) for g in getattr(z, "geoms", [z]) if g.area > 0.005]
                 z = Polygon(np.r_[p + face * n, (p + (face + side * thick) * n)[::-1]])
                 z = z if z.is_valid else z.buffer(0)
                 out += [g.simplify(0.004) for g in getattr(z, "geoms", [z]) if g.area > 0.01]
-        return out
+        return out, behind
 
     def _longer(self, r, before, after):
         a, b = round(before / self.center.ds), round(after / self.center.ds)
@@ -257,6 +264,7 @@ class Course:
         return dict(
             v=1, name=self.name, track=self.track, direction=self.direction, digest=self.digest, length=self.length, half_width=self.half_width,
             center=np.round(self.points[::every], 3).ravel().tolist(), s0=self.s0, ds=self.center.ds * every, walls=walls,
+            verges=[ring(z.exterior) for z in self.verges],
             curbs=[ring(p) for z in self.curbs for p in map(lambda q: q.exterior, parts(z))], gravel=[ring(p.exterior) for p in self.gravel],
             gates=[[round(v, 4) for v in (g.s, g.x, g.y, g.c, g.n, g.half)] for g in self.gates], splits=self.splits,
             bounds=[*map(float, self.points.min(0)), *map(float, self.points.max(0))])

@@ -12,7 +12,8 @@ from dataclasses import dataclass
 from .course import Course
 
 TOLERANCE = 6.0  # [m] between a gate and where the car should be when it crosses it
-MISSED = 4.0  # [m] past a gate, back on the road: the gate was not crossed
+BESIDE = 0.15  # [m] beyond the road edge: no tire is left on this part of the road
+MISSED = TOLERANCE  # [m] past a gate, back on the road: it can no longer be crossed
 
 
 @dataclass(frozen=True)
@@ -41,7 +42,7 @@ class LapTimer:
         c, L = self.course, self.course.length
         s, self.offset, self.i = c.center.project(x1, y1, self.i)
         self._ticks += 1
-        if on_road and self._ticks % 10 == 0:  # after a cut across the grass, the nearest road is another part of the track
+        if on_road and abs(self.offset) > c.half_width + BESIDE and self._ticks % 10 == 0:  # on a road, but not on this part of it: a cut
             d, i = c.tree.query((x1, y1))
             if d <= c.half_width and abs((i - self.i + c.center.n / 2) % c.center.n - c.center.n / 2) * c.center.ds > 8.0:
                 s, self.offset, self.i = c.center.project(x1, y1, int(i))

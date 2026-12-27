@@ -32,10 +32,10 @@ def play(a) -> int:
     from .app import STATIC
 
     if not (STATIC / "index.html").is_file() and not a.api_only:
-        print("The client has not been built. Run: car-game setup", file=sys.stderr)
+        print("The client has not been built. Run: uv run car-game setup", file=sys.stderr)
         return 1
     if not (MAPS / "Austin/Austin_centerline.csv").is_file():
-        print("The map of Austin is missing. Run: car-game setup", file=sys.stderr)
+        print("The map of Austin is missing. Run: uv run car-game setup", file=sys.stderr)
         return 1
     port = next((p for p in range(a.port, a.port + 10) if _free(p)), None)
     if port is None:
@@ -68,7 +68,7 @@ def setup(a) -> int:
     from ..adapters.pilot import lines
     from ..adapters.pilot.drivers import policies, policy_dir
 
-    want = lines.tracks() if a.all_tracks else sorted({"Austin", *a.track})
+    want = sorted({"Austin", *a.track}) if a.track else lines.tracks()
     if unknown := set(want) - set(lines.tracks()):
         print(f"Unknown track: {', '.join(sorted(unknown))}. There are {', '.join(lines.tracks())}.", file=sys.stderr)
         return 1
@@ -78,8 +78,12 @@ def setup(a) -> int:
             continue
         from gymkhana.envs.track.track_utils import find_track_dir
 
-        find_track_dir(t)  # Gym-Khana downloads it
-        print(f"map {t}: installed")
+        try:
+            find_track_dir(t)  # Gym-Khana downloads it
+        except Exception as e:  # noqa: BLE001 - one map that cannot be had must not stop the rest
+            print(f"map {t}: not installed ({e})", file=sys.stderr)
+            continue
+        print(f"map {t}: installed" if lines.installed(t) else f"map {t}: not complete")
     if not a.no_policies:
         from pilot import checkpoints
 
@@ -94,7 +98,7 @@ def setup(a) -> int:
             return 1
         subprocess.run([npm, "ci"], cwd=REPO / "web", check=True)
         subprocess.run([npm, "run", "build"], cwd=REPO / "web", check=True)
-    print(f"Done. Data goes to {data_dir()}. Start with: car-game play")
+    print(f"Done. Data goes to {data_dir()}. Start with: uv run car-game play")
     return 0
 
 
@@ -106,8 +110,7 @@ def main() -> int:
     q.add_argument("--no-browser", action="store_true")
     q.add_argument("--api-only", action="store_true", help="without the client, for development with Vite")
     q = s.add_parser("setup", help="get maps and policies and build the client")
-    q.add_argument("--track", action="append", default=[], help="install this map too (may be repeated)")
-    q.add_argument("--all-tracks", action="store_true")
+    q.add_argument("--track", action="append", default=[], help="install only Austin and this map (may be repeated). Without it: all 22, 7 MB")
     q.add_argument("--no-policies", action="store_true")
     q.add_argument("--no-client", action="store_true")
     a = p.parse_args()

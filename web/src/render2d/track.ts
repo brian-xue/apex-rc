@@ -34,6 +34,9 @@ export function drawTrack(c: Course): { below: Container; above: Container } {
     line(new Graphics()).stroke({ width: 0.9, color: 0x26282c, alpha: 0.13, ...join })); // rubber where cars drive
 
   below.addChild(drawStart(c), drawCurbs(c));
+  const verges = new Graphics(); // where a wall stands inside the nominal road, the road ends there
+  for (const ring of c.verges) verges.poly(ring).fill(tile(ground.grass, 5)).poly(ring).fill({ color: 0x54703a, alpha: 0.5 });
+  below.addChild(verges);
   const walls = new Graphics(), shade = new Graphics();
   for (const wall of c.walls) {
     shade.poly(wall.outer.map((v, i) => v + (i % 2 ? -0.09 : 0.09))).fill({ color: 0x141a10, alpha: 0.33 });

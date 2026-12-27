@@ -2,7 +2,7 @@
 
 A browser-based RC racing game and simulation platform featuring realistic vehicle dynamics, human driving, and autonomous racing powered by MPC and reinforcement learning.
 
-You drive one timed lap of Austin against the ghost of an autonomous car. Both start from the same rolling state, on the same physics. The controllers, vehicle and tracks come from [residual-rl-mpc-racing](https://github.com/brian-xue/residual-rl-mpc-racing), pinned in `vendor/racing` and never modified.
+You drive one timed lap on one of 22 tracks, in either direction, against the ghost of an autonomous car. Both start from the same rolling state, on the same physics. The controllers, vehicle and tracks come from [residual-rl-mpc-racing](https://github.com/brian-xue/residual-rl-mpc-racing), pinned in `vendor/racing` and never modified.
 
 ## Play
 
@@ -11,11 +11,11 @@ Needs macOS or Linux, [uv](https://docs.astral.sh/uv/) and Node.js 22 or newer.
 ```bash
 git clone --recurse-submodules --shallow-submodules https://github.com/brian-xue/apex-rc
 cd apex-rc
-uv run car-game setup    # once: map of Austin, learned policies, client
+uv run car-game setup    # once: 22 maps, learned policies, client
 uv run car-game play
 ```
 
-After setup the game runs offline. `car-game setup --all-tracks` installs all 22 maps.
+After setup the game runs offline.
 
 | Key | |
 | --- | --- |
@@ -27,6 +27,8 @@ After setup the game runs offline. `car-game setup --all-tracks` installs all 22
 | C, mouse wheel | camera turns with the car, zoom |
 
 A standard gamepad works without setup: left stick, triggers, B for reverse, Y to retry. In the settings you can calibrate any other device that the browser shows as a game controller, such as an RC transmitter on a USB simulator cable, and change keys, dead zones, sound and camera.
+
+Tested so far: keyboard in Chrome on an Apple Silicon Mac, and a simulated game controller with the axes of an RC transmitter. No real gamepad or transmitter has been tried yet.
 
 **Handling.** The car is the same in both modes; only the way from your fingers to it differs.
 
@@ -44,7 +46,7 @@ A full pedal asks for 50 % of the grip. Settings let you raise that, but braking
 
 After a race, *Compare laps* shows both cars on the road and speed, steering, acceleration and gap at the same place on the track.
 
-**Opponents.** *Custom* lets you choose controller, learned policy, racing line, speed plan and MPC weights. You can also [write your own controller](docs/controllers.md). An AI drives its lap before the countdown. If it crashes, its ghost ends there, and there is no time to beat.
+**Opponents.** Easy to Expert are controllers and speed plans [chosen from measured laps](docs/levels.md) for each track, direction and road, at least 3 % apart. *Custom* lets you choose controller, learned policy, racing line, speed plan and MPC weights. You can also [write your own controller](docs/controllers.md). An AI drives its lap before the countdown. If it crashes, its ghost ends there, and there is no time to beat.
 
 ## Rules
 
@@ -72,9 +74,11 @@ In ordinary driving the car is the research vehicle: `tests/test_vehicle.py` rep
 ## Develop
 
 ```bash
-uv run pytest                                  # vehicle, rules, service: about 20 s
+uv run pytest                                  # vehicle, rules, opponents, service: about 40 s
+uv run python -m tools.check_tracks            # start, checkpoints, walls, surfaces and a clean lap on all 44 layouts
+uv run python -m tools.calibrate               # AI levels: drives about 1,700 laps, 25 minutes
 cd web && npm run build && npm test
-node e2e/drive.mjs lap                         # with the game running: drives Chrome and measures it
+node e2e/drive.mjs lap                         # with the game running: drives Chrome and measures it (also latency, retries, endurance)
 node e2e/loop.mjs                              # clicks through every mode and screen, without network
 node e2e/devices.mjs                           # settings, calibration and driving with a made-up transmitter
 ```

@@ -23,7 +23,7 @@ export type Message = StateMessage | EventMessage | SavedMessage | RestartedMess
 
 export interface Course {
   name: string; track: string; direction: string; digest: string; length: number; half_width: number;
-  center: number[]; s0: number; ds: number; walls: { outer: number[]; holes: number[][] }[]; curbs: number[][]; gravel: number[][];
+  center: number[]; s0: number; ds: number; walls: { outer: number[]; holes: number[][] }[]; verges: number[][]; curbs: number[][]; gravel: number[][];
   gates: number[][]; splits: number[]; bounds: [number, number, number, number];
 }
 export interface Recording { v: 1; dt: number; meta: LapMeta; columns: Record<string, number[]> }

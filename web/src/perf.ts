@@ -10,7 +10,7 @@ export class Perf {
     if (live && this.last) this.frames.push(start - this.last);
     if (live) this.draw.push(end - start);
     this.last = live ? start : 0;
-    if (this.frames.length > 60000) this.frames.shift();
+    for (const a of [this.frames, this.draw, this.latency]) if (a.length > 40000) a.splice(0, 20000);
   }
   steering(at: number, seq: number, delta: number) { if (!this.waiting && seq) this.waiting = { at, seq, delta }; }
   shown(ack: number, delta: number, end: number) {
