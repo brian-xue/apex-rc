@@ -1,5 +1,5 @@
 // Top-down view with PixiJS.
-import { Application, Container, Sprite, Texture } from "pixi.js";
+import { Application, Container, Graphics, Sprite, Texture } from "pixi.js";
 import type { Pose } from "../timeline.ts";
 import { turn } from "../timeline.ts";
 import type { Renderer, Scene } from "../scene.ts";
@@ -59,6 +59,8 @@ export class TopDown implements Renderer {
   private puffs: Puff[] = [];
   private nextPuff = 0;
   private player = new Car(PLAYER, false);
+  private rival = new Car(GHOST, false); // an AI that is being watched, not raced
+  private lines = new Container();
   private ghost = new Car(GHOST, true);
   private shadow = new Sprite(carShadow());
   private last: { wheels: number[][] } | null = null;
@@ -89,17 +91,18 @@ export class TopDown implements Renderer {
     this.shadow.width = 0.8;
     this.shadow.height = 0.5;
     this.shadow.alpha = 0.55;
-    this.world.addChild(this.track, under, this.shadow, this.ghost, this.player, dust, this.tops);
+    this.world.addChild(this.track, under, this.lines, this.shadow, this.ghost, this.rival, this.player, dust, this.tops);
     this.app.stage.addChild(this.world);
   }
   static async create(parent: HTMLElement): Promise<TopDown> {
     const app = new Application();
     await app.init({
-      preference: "webgl", background: 0x6f9a4e, antialias: true, resizeTo: window, autoDensity: true, autoStart: false,
+      preference: "webgl", background: 0x6f9a4e, antialias: true, resizeTo: parent, autoDensity: true, autoStart: false,
       resolution: Math.min(devicePixelRatio || 1, 2), powerPreference: "high-performance",
     });
     app.ticker.stop();
     parent.appendChild(app.canvas);
+    new ResizeObserver(() => app.resize()).observe(parent);
     return new TopDown(app);
   }
 
@@ -108,7 +111,17 @@ export class TopDown implements Renderer {
     const { below, above } = drawTrack(course);
     this.track.addChild(below);
     this.tops.addChild(above);
+    this.paths([]);
     this.reset();
+  }
+  paths(lines: { points: number[]; color: number }[]) {
+    for (const old of this.lines.removeChildren()) old.destroy();
+    for (const l of lines) {
+      const g = new Graphics();
+      g.moveTo(l.points[0], l.points[1]);
+      for (let i = 2; i < l.points.length; i += 2) g.lineTo(l.points[i], l.points[i + 1]);
+      this.lines.addChild(g.stroke({ width: 0.05, color: l.color, alpha: 0.85, join: "round" }));
+    }
   }
   reset() {
     for (const m of this.marks) m.visible = false;
@@ -125,9 +138,12 @@ export class TopDown implements Renderer {
     const dt = Math.min(0.05, Math.max(0.001, (s.now - this.then) / 1000));
     this.then = s.now;
     const c = s.car;
-    this.player.visible = this.shadow.visible = !!c;
+    const lead = s.driver === "ai" ? this.rival : this.player;
+    this.shadow.visible = !!c;
+    this.player.visible = !!c && lead === this.player;
+    this.rival.visible = !!c && lead === this.rival;
     if (c) {
-      this.player.pose(c, c.accel < -1.5);
+      lead.pose(c, c.accel < -1.5);
       this.shadow.position.set(c.x + 0.05, c.y - 0.06);
       this.shadow.rotation = c.yaw;
       if (s.moving) this.trail(c);
@@ -174,6 +190,7 @@ export class TopDown implements Renderer {
     const small = Math.max(1, Math.min(1.25, 40 / (CAR.length * cam.scale))); // keeps the front wheels readable on small screens
     this.player.scale.set(small);
     this.ghost.scale.set(small);
+    this.rival.scale.set(small);
   }
 
   // ---------------------------------------------------------------- marks and dust

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import zlib
 
 import numpy as np
 
@@ -46,7 +47,10 @@ def pack(table: np.ndarray, meta: dict) -> bytes:
 
 
 def unpack(data: bytes) -> tuple[np.ndarray, dict]:
-    d = json.loads(gzip.decompress(data))
+    try:
+        d = json.loads(gzip.decompress(data))
+    except (EOFError, OSError, zlib.error, ValueError) as e:
+        raise ValueError("the recording is damaged") from e
     if d.get("v") != VERSION or set(d["columns"]) != set(COLUMNS):
         raise ValueError("not a recording of this version")
     t = np.array([d["columns"][n] for n in COLUMNS], float).T

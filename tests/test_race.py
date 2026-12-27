@@ -177,3 +177,33 @@ def test_start_is_steady_and_the_same_for_all(austin):
     assert abs(austin.gates[0].ahead(s[0], s[1])) < 1e-9
     a = cruise(Attempt(austin, Event()), 0.2)
     assert abs(math.remainder(a.vehicle.state[4] - s[4], 2 * math.pi)) < 0.01
+
+
+def test_practice_keeps_its_fastest_lap(tmp_path, monkeypatch):
+    """Two laps and a bit, then the player leaves: the recording is the faster lap alone, from line to line."""
+    from backend.race.recording import COLUMNS
+    from backend.records.store import Store
+    from backend.simulation.worker import Race
+    from tools.bot import Bot, Keys, lap
+
+    monkeypatch.setenv("CAR_GAME_HOME", str(tmp_path))
+    sent = []
+    r = Race(dict(attempt="p", mode="practice", track="Austin", direction="forward", grip=1.0, handling="simcade", power=0.5), sent.append)
+    a = lap(Keys(Bot(r.course.drawing(), 4.0, 7.0, 3.4)), r.attempt, "simcade", limit_s=175.0)
+    assert a.outcome is None and len(a.laps) == 2 and all(z["valid"] for z in a.laps), a.laps
+    r.phase = "driving"
+    r.put_away()
+    r.put_away()
+    (kind, _, meta, table), = [m for m in sent if m[0] == "result"]
+    best = min(a.laps, key=lambda z: z["time"])
+    assert (meta["outcome"], meta["valid"], meta["lap_time"], meta["lap"]) == ("finished", True, best["time"], best["lap"])
+    assert -0.01 <= meta["offset"] <= 0.0
+    assert (len(table) - 1) * 0.01 == pytest.approx(best["time"], abs=0.011)
+    s = table[:, COLUMNS.index("station")]
+    assert s[0] < 0.2 and s[-1] == pytest.approx(r.course.length, abs=0.2) and (np.diff(s) > -0.01).all()
+    store = Store()
+    out = store.add("p", meta, table)
+    assert out["saved"] and not out["best"]  # practice never counts as a record
+    h = store.history(5)[0]
+    assert h["valid"] and h["laps"] == 2 and h["lap_time"] == best["time"]
+    store.close()

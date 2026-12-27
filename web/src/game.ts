@@ -39,6 +39,7 @@ export class Game {
   private timer = 0;
   private restarts = 0;
   running = false;
+  hidden = false; // somebody else draws
   get newest() { return this.timeline.newest; }
 
   private renderer: Renderer; private hud: Hud; private input: Input; private settings: Settings; private on: Listener;
@@ -74,6 +75,7 @@ export class Game {
     clearInterval(this.timer);
     this.live?.close();
     this.live = null;
+    this.timeline.reset();
     this.running = this.input.enabled = false;
     this.hud.clear();
   }
@@ -154,13 +156,14 @@ export class Game {
   }
 
   private frame() {
+    if (this.hidden) return;
     const now = performance.now(), newest = this.timeline.newest, tl = this.timeline;
     this.send(false);
     const tick = tl.tick(now), car = tl.at(tick), t = tick / 100, driving = newest?.phase === "driving" && !this.standing && !this.ending;
     const mode = this.prepared!.mode, ghost = this.ghost && tick >= 0 && mode !== "practice" ? this.ghost.pose(t) : null;
     const over = this.ghost ? t - this.ghost.duration : 0;
     this.renderer.draw({
-      now, car, ghost, ghostOpacity: over > 0 ? Math.max(0, 0.6 - over * 0.3) : 0.6, moving: driving || (newest?.phase === "countdown" && !this.standing), view: this.settings.view,
+      now, car, driver: "you", ghost, ghostOpacity: over > 0 ? Math.max(0, 0.6 - over * 0.3) : 0.6, moving: driving || (newest?.phase === "countdown" && !this.standing), view: this.settings.view,
     });
     const end = this.ending?.event;
     const best = this.prepared!.best, target = this.ghost?.rec.meta;

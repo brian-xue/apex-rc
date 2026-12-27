@@ -6,6 +6,9 @@ A driver sees what the study allowed it to see: its own line and speed plan, and
 from __future__ import annotations
 
 import copy
+import hashlib
+import importlib.util
+import re
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -43,8 +46,9 @@ class DriverSpec:
     weights: dict = field(default_factory=lambda: dict(MPC_WEIGHTS))
 
     def __post_init__(self):
-        if self.controller not in CONTROLLERS:
-            raise ValueError(f"unknown controller {self.controller!r}; choose from {', '.join(CONTROLLERS)}")
+        known = {**CONTROLLERS, **own_controllers()}
+        if self.controller not in known:
+            raise ValueError(f"unknown controller {self.controller!r}; choose from {', '.join(known)}")
         if (self.controller == SLIP_RL) != (self.seed is not None):
             raise ValueError("a policy seed belongs to the learned controller, and only to that one")
         for name, lo, hi in (("v_cap", 3, 18), ("a_acc", 1, 9), ("a_dec", 1, 9), ("a_lat", 2, 9.5)):
@@ -59,7 +63,33 @@ class DriverSpec:
 
     @property
     def label(self) -> str:
-        return CONTROLLERS[self.controller] + (f", seed {self.seed}" if self.seed is not None else "")
+        return {**CONTROLLERS, **own_controllers()}[self.controller] + (f", seed {self.seed}" if self.seed is not None else "")
+
+
+OWN = "own:"
+
+
+def own_controllers() -> dict[str, str]:
+    """{"own:NAME": NAME} for every NAME.py the player has put into the data folder. See docs/controllers.md."""
+    return {OWN + f.stem: f.stem for f in sorted((data_dir() / "controllers").glob("*.py")) if re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,40}", f.stem)}
+
+
+def _own_file(controller: str):
+    return data_dir() / "controllers" / f"{own_controllers()[controller]}.py"
+
+
+def _own_controller(controller: str, cfg: dict):
+    f = _own_file(controller)
+    module = importlib.util.module_from_spec(spec := importlib.util.spec_from_file_location(f"own_{f.stem}", f))
+    spec.loader.exec_module(module)
+    return module.make(cfg)
+
+
+def code_digest(spec: DriverSpec) -> str | None:
+    """Changes when the policy or the player's own code does: then the ghost is another one."""
+    if spec.controller.startswith(OWN):
+        return hashlib.sha256(_own_file(spec.controller).read_bytes()).hexdigest()
+    return None if spec.seed is None else policy_digest(spec.seed)
 
 
 class Driver(Protocol):
@@ -72,6 +102,13 @@ class Driver(Protocol):
 
 def policy_dir():
     return data_dir() / "policies"
+
+
+def _policy(seed: int):
+    try:
+        return checkpoints.find(seed, policy_dir())
+    except checkpoints.CheckpointError as e:
+        raise ValueError(f"Learned policy {seed} is missing or damaged. Run \"uv run car-game setup\", or choose another opponent. No other AI took its place.") from e
 
 
 def policies() -> dict[int, bool]:
@@ -98,7 +135,11 @@ class PilotDriver:
     def __init__(self, spec: DriverSpec, track: str, direction: str):
         self.track = lines.track_of(track, direction, spec.line)
         cfg = {**copy.deepcopy(self.track.cfg), "mpc": {**CONFIG["mpc"], **spec.weights}}
-        self.controller = make_controller(spec.controller, cfg, None if spec.seed is None else checkpoints.find(spec.seed, policy_dir()))
+        self.spec = spec
+        if spec.controller.startswith(OWN):
+            self.controller = _own_controller(spec.controller, cfg)
+        else:
+            self.controller = make_controller(spec.controller, cfg, None if spec.seed is None else _policy(spec.seed))
         ref = self.ref = self.track.ref
         v, a = lines.speed_plan(self.track, spec.plan)
         s = np.r_[ref.s, ref.length]
@@ -114,5 +155,12 @@ class PilotDriver:
         x, y, delta, v, yaw, r, beta = state
         s, e_y, self.i = self.ref.project(x, y, self.i)
         e_psi = (yaw - self.ref.psi[self.i] + np.pi) % (2 * np.pi) - np.pi
-        c = self.controller.act(Observation(t, s, e_y, e_psi, float(self.v_plan(s)), x, y, delta, v, yaw, r, beta))
-        return Command(float(np.clip(c.steer, -STEER_MAX, STEER_MAX)), float(c.accel), bool(c.ok))
+        o = Observation(t, s, e_y, e_psi, float(self.v_plan(s)), x, y, delta, v, yaw, r, beta)
+        try:
+            c = self.controller.act(o)
+            steer, accel = float(c.steer), float(c.accel)
+        except Exception as e:
+            if not self.spec.controller.startswith(OWN):
+                raise
+            raise RuntimeError(f"Your controller {self.spec.controller.removeprefix(OWN)} failed {t:.2f} s into the lap: {type(e).__name__}: {e}") from e
+        return Command(float(np.clip(steer, -STEER_MAX, STEER_MAX)), accel, bool(getattr(c, "ok", True)))

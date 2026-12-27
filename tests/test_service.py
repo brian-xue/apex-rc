@@ -18,11 +18,16 @@ from tools.bot import http, race
 
 
 @pytest.fixture(scope="module")
-def base(tmp_path_factory):
+def home(tmp_path_factory):
+    return tmp_path_factory.mktemp("home")
+
+
+@pytest.fixture(scope="module")
+def base(home):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    env = dict(os.environ, CAR_GAME_HOME=str(tmp_path_factory.mktemp("home")))
+    env = dict(os.environ, CAR_GAME_HOME=str(home))
     p = subprocess.Popen([sys.executable, "-m", "backend.service.cli", "play", "--api-only", "--no-browser", "--port", str(port)], env=env)
     url = f"http://127.0.0.1:{port}"
     try:
@@ -80,6 +85,54 @@ def test_a_race_from_countdown_to_wall_and_retry(base):
     t = [t for k, t in r["arrivals"][:600]]
     assert (t[-1] - t[0]) / (len(t) - 1) == pytest.approx(0.01, rel=0.02)
     assert {z["outcome"] for z in http(base, "/v1/results")["results"]} == {"wall"}
+
+
+def prepared(base, **order):
+    a = http(base, "/v1/attempts", order)["attempt"]
+    while (s := http(base, f"/v1/attempts/{a}"))["status"] == "preparing":
+        time.sleep(0.05)
+    return s
+
+
+def test_what_is_missing_is_explained(base):
+    s = prepared(base, track="Austin", opponent=dict(driver=dict(controller="slip-rl", seed=2)))
+    assert s["status"] == "failed" and "setup" in s["text"], s
+    assert status_of(base, "/v1/attempts", {"Content-Type": "application/json"}, json.dumps(dict(track="Austin", mode="personal")).encode()) == 409
+
+
+def test_against_the_own_best(base, home, monkeypatch):
+    """A stored lap is the ghost; losing to it changes nothing; a damaged one is explained and never becomes a result."""
+    from backend.race import ghosts
+    from backend.race.event import Event
+    from backend.race.recording import unpack
+
+    monkeypatch.setenv("CAR_GAME_HOME", str(home))
+    order = dict(track="Austin", handling="simcade")
+    s = prepared(base, **order, opponent=dict(level="normal"))
+    table, ghost = unpack((home / "ghosts" / next(f.name for f in (home / "ghosts").iterdir() if s["ghost"] in f.name)).read_bytes())
+    here = Store()
+    mine = here.add("mine", dict(mode="race", handling="simcade", record_class=s["record_class"], event=s["event"], outcome="finished", valid=True, reason=None, ranked=True, laps=[],
+                                 lap_time=ghost["lap_time"], splits=ghost["splits"], complete=True, ghost=None, ghost_meta=None), table)
+    assert mine["best"] and ghosts.ghost_key(Event("Austin"), ghosts_spec()) == s["ghost"]
+    n = len(here.history(100))
+    r = asyncio.run(race(base, dict(order, mode="personal"), drive=lambda s: dict(steer=1.0, throttle=0.3, brake=0, gear="F"), timeout=30))
+    assert r["prepared"]["ghost"] == mine["replay"] and r["prepared"]["ghost_meta"]["label"] == "You"
+    assert r["prepared"]["best"]["lap_time"] == ghost["lap_time"]
+    assert not r["results"][0]["best"] and here.best(s["record_class"])["replay"] == mine["replay"]
+    f = home / "replays" / next(f.name for f in (home / "replays").iterdir() if mine["replay"] in f.name)
+    f.write_bytes(f.read_bytes()[:2000])
+    bad = prepared(base, **order, mode="personal")
+    assert bad["status"] == "failed" and "damaged" in bad["text"]
+    assert len(here.history(100)) == n + 1 and here.best(s["record_class"])["lap_time"] == ghost["lap_time"]
+    assert status_of(base, f"/v1/results/{mine['replay']}/telemetry") == 422
+    assert status_of(base, "/v1/results/0123456789abcdef/telemetry") == 404
+    here.close()
+
+
+def ghosts_spec():
+    from backend.race import levels
+
+    return levels.driver_of("Austin", "forward", 1.0, "normal")
 
 
 def test_silence_suspends_and_the_lap_no_longer_counts(base):

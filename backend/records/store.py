@@ -49,8 +49,7 @@ class Store:
         from ..race.recording import pack
 
         replay = secrets.token_hex(8)
-        laps = [z for z in meta["laps"] if z["valid"]]
-        time = min((z["time"] for z in laps), default=None) if meta["mode"] == "practice" else meta["lap_time"] if meta["valid"] else None
+        time = meta["lap_time"] if meta["valid"] else None
         counts = time is not None and meta["ranked"] and meta["complete"]
         about = {**meta, "kind": "human", "id": replay, "attempt": attempt, "event_key": meta["event"]["key"], "label": "You"}
         write_atomically(asset("replays", replay), pack(table, about))
@@ -111,6 +110,6 @@ class Store:
             m = json.loads(r["meta"])
             ghost = m.get("ghost_meta") or {}
             out.append(dict({k: r[k] for k in ("attempt", "driven_at", "mode", "track", "direction", "grip", "handling", "record_class", "outcome", "reason", "lap_time", "replay")},
-                            valid=bool(r["valid"]), best=bool(r["best"]), splits=m["splits"], ghost=m.get("ghost"), ghost_label=ghost.get("label"),
+                            valid=bool(r["valid"]), best=bool(r["best"]), laps=len(m["laps"]), splits=m["splits"], course=m.get("course"), ghost=m.get("ghost"), ghost_label=ghost.get("label"),
                             ghost_time=ghost.get("lap_time") if ghost.get("valid") else None))
         return out

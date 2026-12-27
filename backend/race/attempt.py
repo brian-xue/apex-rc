@@ -24,7 +24,7 @@ OFF_TRACK, MISSED_GATE, SUSPENDED = "off_track", "missed_checkpoint", "suspended
 
 class Attempt:
     def __init__(self, course: Course, event: Event, endless: bool = False):
-        """``endless``: practice. The finish line starts the next lap."""
+        """``endless``: practice. The finish line starts the next lap and the next recording; of the laps before, the fastest valid one is kept."""
         self.course, self.event, self.endless = course, event, endless
         self.vehicle = Vehicle(event.grip)
         self.start = lines.start_state(event.track, event.direction, event.grip)
@@ -43,7 +43,8 @@ class Attempt:
         self.laps: list[dict] = []
         self.splits: list[float] = []  # [s] since the start of the lap, at the end of each sector
         self.events: list[dict] = []  # since the last call of take_events
-        self.recording = Recording()
+        self.recording, self.best_lap = Recording(), None  # (lap, recording, time from its first row to the line [s])
+        self.offset = 0.0
         self.under = self.course.under(x, y, math.cos(yaw), math.sin(yaw))
         self.tires_in = 4
         self.wrong_way = False
@@ -94,6 +95,10 @@ class Attempt:
         if not self.endless:
             return self._end("finished")
         self._event("lap", **self.laps[-1])
+        self._record(0.0, 0.0, False, True)
+        if self.valid and self.recording.complete and (self.best_lap is None or t < self.best_lap[0]["time"]):
+            self.best_lap = self.laps[-1], self.recording, self.offset
+        self.recording, self.offset = Recording(), passed.time - self.t
         self.lap, self.lap_start, self.splits = self.lap + 1, passed.time, []
         self.valid, self.invalid_reason, self.invalid_at = True, None, None
         self.timer.again()
@@ -129,6 +134,14 @@ class Attempt:
                     accel=round(self.vehicle.accel, 2), slip_front=round(front, 3), slip_rear=round(rear, 3), under=self.under, tires_in=self.tires_in,
                     station_m=round(self.timer.progress, 2), sector=self.timer.sector + 1, valid=self.valid, wrong_way=self.wrong_way, lap=self.lap,
                     lap_start=self.lap_start)
+
+    def kept(self) -> tuple[dict, Recording]:
+        """What to save: the run, or the fastest lap of a practice."""
+        if self.best_lap is None:
+            return dict(self.summary(), offset=self.offset), self.recording
+        lap, recording, offset = self.best_lap
+        return dict(outcome="finished", valid=True, reason=None, lap_time=lap["time"], splits=lap["splits"], ticks=recording.n - 1, complete=True, offset=offset, lap=lap["lap"],
+                    ended=self.outcome), recording
 
     def summary(self) -> dict:
         return dict(outcome=self.outcome, valid=self.valid, reason=self.invalid_reason, lap_time=self.lap_time, splits=self.splits, ticks=self.k,

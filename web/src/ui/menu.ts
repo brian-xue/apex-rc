@@ -11,6 +11,7 @@ const MODES: { value: Mode; text: string; about: string }[] = [
   { value: "watch", text: "Watch", about: "See how an AI drives this track." },
 ];
 const LEVELS: Record<string, string> = { easy: "Easy", normal: "Normal", hard: "Hard", expert: "Expert" };
+const WEIGHTS: Record<string, string> = { q_y: "Distance to line", q_psi: "Heading", r_du: "Calm steering", q_terminal: "End of horizon" };
 const GRIPS: Record<string, string> = { dry: "Dry", damp: "Damp", wet: "Wet" };
 
 export interface MenuActions { start(order: Order): void; records(): void; settings(): void; changed(): void }
@@ -44,8 +45,32 @@ export class Menu {
     return l && !l.missing_policy ? { mode: s.mode, ...base, opponent: { level: l.name } } : null;
   }
 
-  /** Below the opponent choice: nothing, or how to fix what is missing. */
-  protected extra(): Node | null { return null; }
+  /** Below the opponent choice: everything that decides how a custom AI drives. */
+  private extra(): Node | null {
+    const s = this.s, c = this.cat;
+    if (s.mode === "practice" || s.opponent !== "custom") return null;
+    const d = s.custom ??= structuredClone(c.driver_defaults), lines = this.track.lines;
+    d.weights ??= { ...c.mpc_weights };
+    if (!(d.line in lines)) d.line = "L0";
+    const pick = (label: string, value: string, options: [string, string, boolean?][], set: (v: string) => void) => h("label", h("span", label),
+      h("select", { "data-k": label, onchange: (e: Event) => { set((e.target as HTMLSelectElement).value); this.act.changed(); this.draw(); } }, ...options.map(([v, t, off]) => h("option", { value: v, selected: v === value, disabled: !!off }, t))));
+    const number = (label: string, value: number, unit: string, o: { min: number; max: number; step: number }, set: (v: number) => void) => h("label", h("span", label), h("span.number", h("input", { type: "number", ...o, value: String(+value.toFixed(3)), onchange: (e: Event) => {
+      const el = e.target as HTMLInputElement, v = Math.max(o.min, Math.min(o.max, +el.value || o.min));
+      el.value = String(v);
+      set(v);
+      this.act.changed();
+    } }), unit));
+    const drivers: [string, string, boolean?][] = Object.entries(c.controllers).flatMap(([k, t]): [string, string, boolean?][] => (k === "slip-rl" ? Object.entries(c.policies).map(([z, here]) => [`${k}/${z}`, `Learned steering, policy ${z}${here ? "" : " (missing)"}`, !here]) : [[k, k.startsWith("own:") ? `Your own: ${t}` : t]]));
+    return h("fieldset.custom", h("legend", "Custom AI"),
+      pick("Controller", d.seed == null ? d.controller : `${d.controller}/${d.seed}`, drivers, (v) => { const [k, z] = v.split("/"); d.controller = k; d.seed = z == null ? null : +z; }),
+      pick("Racing line", d.line, Object.entries(lines).map(([k, t]) => [k, `${k}: ${t.replace(/\s*\(.*\)/, "")}`]), (v) => { d.line = v; }),
+      number("Top speed", d.v_cap, "m/s", { min: 3, max: 18, step: 0.1 }, (v) => { d.v_cap = v; }), number("Cornering", d.a_lat, "m/s²", { min: 2, max: 9.5, step: 0.1 }, (v) => { d.a_lat = v; }),
+      number("Acceleration", d.a_acc, "m/s²", { min: 1, max: 9, step: 0.1 }, (v) => { d.a_acc = v; }), number("Braking", d.a_dec, "m/s²", { min: 1, max: 9, step: 0.1 }, (v) => { d.a_dec = v; }),
+      h("details", { open: this.weights, ontoggle: (e: Event) => { this.weights = (e.target as HTMLDetailsElement).open; } }, h("summary", "MPC weights"), h("div", ...Object.keys(c.mpc_weights).map((k) => number(WEIGHTS[k] ?? k, d.weights![k], "", { min: 0, max: 1000, step: 0.5 }, (v) => { d.weights![k] = v; })))),
+      h("p", "The faster the plan, the more likely the AI leaves the road or crashes. Its ghost then ends there, and there is no time to beat."),
+      h("button", { onclick: () => { s.custom = structuredClone(c.driver_defaults); this.act.changed(); this.draw(); } }, "Standard values"));
+  }
+  private weights = false;
 
   draw() {
     const s = this.s, focus = (document.activeElement as HTMLInputElement | null)?.closest(".choice, select")?.getAttribute("data-k");
@@ -74,14 +99,14 @@ export class Menu {
         h("button", { onclick: () => this.act.records() }, "Records"), h("button", { onclick: () => this.act.settings() }, "Settings"))),
       h("section.setup", h("p.about", MODES.find((m) => m.value === s.mode)!.about), h("label.track", h("span", "Track"), pick), ...rows.map(([, el]) => el),
         this.extra(),
-        level?.missing_policy ? h("p.hint", "This driver needs a learned policy. Install it with: car-game setup") : null,
+        level?.missing_policy ? h("p.hint", "This driver needs a learned policy. Install it with: uv run car-game setup") : null,
         h("button.primary", { disabled: !order, onclick: () => { const o = this.order(); if (o) this.act.start(o); } }, s.mode === "watch" ? "Watch the lap" : s.mode === "practice" ? "Start practice" : "Start race"),
         s.mode === "watch" ? null : h("p.keys", h("kbd", "A"), h("kbd", "D"), " steer  ", h("kbd", "W"), " throttle  ", h("kbd", "S"), " brake  ", h("kbd", "X"), " reverse  ", h("kbd", "R"), " retry. A gamepad works too.")),
       h("section.preview", this.map.el, h("dl", h("dt", "Length"), this.len, h("dt", "Your best"), h("dd", best ? lapTime(best.lap_time) : "–"))));
     void this.preview();
     if (focus) (this.el.querySelector(`[data-k="${focus}"] input:checked, select[data-k="${focus}"]`) as HTMLElement | null)?.focus();
   }
-  protected more(): { value: string; text: string; note?: string; disabled?: boolean }[] { return []; }
+  private more(): { value: string; text: string; note?: string; disabled?: boolean }[] { return [{ value: "custom", text: "Custom", note: "your settings" }]; }
   private len = h("dd", "–");
   private drawn = "";
   private async preview() {

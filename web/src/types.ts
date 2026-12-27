@@ -30,6 +30,8 @@ export interface Recording { v: 1; dt: number; meta: LapMeta; columns: Record<st
 export interface LapMeta {
   kind: "ai" | "human"; id: string; label: string; outcome: Outcome; valid: boolean; reason: string | null; lap_time: number | null; splits: number[];
   driver?: DriverSpec; solver_fallbacks?: number;
+  laps?: { lap: number; time: number; valid: boolean }[]; offset?: number; lap?: number;
+  course?: string; ghost?: string | null; mode?: Mode; handling?: Handling; event?: { track: string; direction: string; grip: number };
 }
 export interface Best { lap_time: number; replay: string; splits: number[]; driven_at: string }
 export type Mode = "race" | "practice" | "personal" | "watch";
@@ -56,5 +58,5 @@ export interface Catalog {
 export interface Result {
   attempt: string; driven_at: string; mode: Mode; track: string; direction: string; grip: number; handling: Handling; record_class: string;
   outcome: Outcome; reason: string | null; lap_time: number | null; replay: string | null; valid: boolean; best: boolean; splits: number[];
-  ghost: string | null; ghost_label: string | null; ghost_time: number | null;
+  laps: number; course: string | null; ghost: string | null; ghost_label: string | null; ghost_time: number | null;
 }

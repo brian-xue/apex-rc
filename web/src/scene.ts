@@ -6,6 +6,7 @@ export interface View { rotate: boolean; zoom: number; reducedMotion: boolean }
 export interface Scene {
   now: number; // [ms], for effects
   car: (CarState & Pose) | null;
+  driver: "you" | "ai"; // who sits in ``car``
   ghost: Pose | null;
   ghostOpacity: number; // 0 to 1, before the renderer fades it near the player
   moving: boolean; // false: suspended or over, effects stand still
@@ -16,5 +17,7 @@ export interface Renderer {
   /** Forget tire marks and camera position: a new attempt. */
   reset(): void;
   impact(): void;
+  /** Driven lines on the road, for replays. */
+  paths(lines: { points: number[]; color: number }[]): void;
   draw(s: Scene): void;
 }

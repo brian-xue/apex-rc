@@ -35,6 +35,17 @@ A standard gamepad works without setup: left stick, triggers, B for reverse, Y t
 
 A full pedal asks for 50 % of the grip. Settings let you raise that, but braking takes load off the rear axle: much above 50 %, steering while you brake spins the car.
 
+## Modes
+
+- **Race**: one timed lap against an AI, or against your own best lap under the same conditions.
+- **Practice**: lap after lap without an opponent. Practice laps never become the personal best.
+- **Watch**: an AI drives, you look. Pause, jump, slow motion, curves.
+- **Records**: every lap you drove. Replay it, delete it, or export it as CSV and JSON in the telemetry format of the research project.
+
+After a race, *Compare laps* shows both cars on the road and speed, steering, acceleration and gap at the same place on the track.
+
+**Opponents.** *Custom* lets you choose controller, learned policy, racing line, speed plan and MPC weights. You can also [write your own controller](docs/controllers.md). An AI drives its lap before the countdown. If it crashes, its ghost ends there, and there is no time to beat.
+
 ## Rules
 
 - A lap counts if the car passes every checkpoint in order, and at least one tire stays on the road (the white line and the curbs' road side belong to it).
@@ -64,6 +75,7 @@ In ordinary driving the car is the research vehicle: `tests/test_vehicle.py` rep
 uv run pytest                                  # vehicle, rules, service: about 20 s
 cd web && npm run build && npm test
 node e2e/drive.mjs lap                         # with the game running: drives Chrome and measures it
+node e2e/loop.mjs                              # clicks through every mode and screen, without network
 node e2e/devices.mjs                           # settings, calibration and driving with a made-up transmitter
 ```
 

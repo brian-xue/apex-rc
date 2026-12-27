@@ -4,6 +4,7 @@
     GET  /v1/tracks/{name}/preview        the shape of a track, for the menu
     GET  /v1/assets/{kind}/{id}           a course, ghost or replay. It never changes
     POST /v1/attempts                     prepare a race -> {"attempt", "status"}
+    GET  /v1/results/{replay}/telemetry   a lap as CSV and JSON, in the format of the research project
     GET  /v1/attempts/{id}                its status and, once ready, everything the client has to load
     WS   /v1/live                         input up, states and events down
 """
@@ -20,11 +21,12 @@ from urllib.parse import urlsplit
 
 import numpy as np
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..paths import MAPS, REPO, asset
+from ..records.export import export
 from ..records.store import Store
 from .link import Link
 
@@ -243,6 +245,18 @@ def create() -> FastAPI:
         if not game().store.remove(replay):
             raise HTTPException(404, "no such lap")
         return dict(removed=True)
+
+    @app.get("/v1/results/{replay}/telemetry")
+    async def telemetry(replay: str):
+        try:
+            data = asset("replays", replay).read_bytes()
+        except (ValueError, OSError) as e:
+            raise HTTPException(404, "no such lap") from e
+        try:
+            name, z = await asyncio.to_thread(export, data)
+        except (ValueError, KeyError, OSError) as e:
+            raise HTTPException(422, "the recording is damaged") from e
+        return Response(z, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}.zip"'})
 
     @app.websocket("/v1/live")
     async def live(ws: WebSocket):

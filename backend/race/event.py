@@ -11,7 +11,7 @@ import subprocess
 from dataclasses import dataclass
 
 from ..adapters.pilot import lines
-from ..adapters.pilot.drivers import DriverSpec, policy_digest
+from ..adapters.pilot.drivers import DriverSpec, code_digest
 from ..paths import RACING
 from ..simulation import controls, surfaces, vehicle
 from . import course
@@ -67,4 +67,4 @@ def software() -> dict:
 
 def ghost_key(event: Event, spec: DriverSpec) -> str:
     return key(dict(event=event.identity(), driver=dataclasses.asdict(spec), software=software(),
-                    policy=None if spec.seed is None else policy_digest(spec.seed)))
+                    policy=code_digest(spec)))

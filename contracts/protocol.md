@@ -13,6 +13,7 @@ Everything is JSON. Positions are map metres, time is seconds or 10 ms ticks (ti
 | `GET /v1/attempts/{id}` | `preparing` with a `text`, `failed` with a `text`, or `ready` with the ids of course and ghost, the start and the personal best |
 | `GET /v1/assets/{courses\|ghosts\|replays}/{id}` | gzip'd JSON that never changes |
 | `GET /v1/results`, `DELETE /v1/results/{replay}` | Lap history; forget a lap |
+| `GET /v1/results/{replay}/telemetry` | A zip: 50 ms rows and a description in the telemetry format of the research project, and all 10 ms rows |
 
 The service answers only to its own page: `Host` must be this computer and `Origin`, if there is one, must be the service itself.
 

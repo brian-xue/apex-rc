@@ -51,7 +51,10 @@ class Race:
             self.ghost_id, table, self.ghost = ghosts.obtain(e, spec)
         elif "replay" in o:
             self.ghost_id = o["replay"]
-            table, self.ghost = unpack(asset("replays", self.ghost_id).read_bytes())
+            try:
+                table, self.ghost = unpack(asset("replays", self.ghost_id).read_bytes())
+            except (OSError, ValueError) as err:
+                raise ValueError("The recording of your best lap is missing or damaged. Delete that lap in the records, or race another opponent.") from err
             if self.ghost.get("event_key") != e.key:
                 raise ValueError("that lap was driven under other conditions")
         self.arrivals = ArrivalTimes(table) if table is not None else None
@@ -85,6 +88,7 @@ class Race:
     def restart(self, key: str) -> str:
         """The same key twice is one restart: the client may send it again when it hears nothing."""
         if key != self.last_key:
+            self.put_away()
             self.n, self.last_key = self.n + 1, key
             self.id = f"{self.base}.{self.n}"
             self.start(RETRY_COUNTDOWN_S)
@@ -162,7 +166,18 @@ class Race:
         self.flush()
         if a.outcome is not None:
             self.phase = "ended"
-            self.send(("result", self.id, self.result(), a.recording.table.copy()))
+            self.save()
+
+    def save(self):
+        about, recording = self.attempt.kept()
+        ms = lambda z: [round(float(v) * 1e3, 3) for v in np.percentile(z, (50, 99, 100))] if len(z) else []  # noqa: E731
+        self.send(("result", self.id, dict(self.described(), ranked=self.ranked, laps=self.attempt.laps, tick_ms=ms(self.work), late_ms=ms(self.late), **about), recording.table.copy()))
+
+    def put_away(self):
+        """The player leaves a run that has not ended. A practice with a valid lap is worth keeping."""
+        if self.attempt.best_lap and self.phase != "ended":
+            self.phase = "ended"
+            self.save()
 
     def gap(self) -> float | None:
         a = self.attempt
@@ -186,10 +201,6 @@ class Race:
                 e = dict(e, ghost_splits=self.ghost["splits"], ghost_time=self.ghost["lap_time"] if self.ghost["valid"] else None)
             self.tell(e)
 
-    def result(self) -> dict:
-        ms = lambda z: [round(float(v) * 1e3, 3) for v in np.percentile(z, (50, 99, 100))] if len(z) else []  # noqa: E731
-        return dict(self.described(), ranked=self.ranked, laps=self.attempt.laps, tick_ms=ms(self.work), late_ms=ms(self.late), **self.attempt.summary())
-
 
 def main(pipe):
     """Runs until the service goes away."""
@@ -210,6 +221,8 @@ def main(pipe):
                 kind = m[0]
                 if kind == "quit":
                     return
+                if kind in ("prepare", "leave") and race:
+                    race.put_away()
                 if kind == "prepare":
                     race = None
                     try:
