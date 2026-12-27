@@ -1,0 +1,20 @@
+# design documents stay on this computer
+docs/design/
+*design*.md
+
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# web client
+node_modules/
+backend/service/static/
+test-results/
+
+# local data: maps, policies, recordings
+var/
+.DS_Store
+.claude/

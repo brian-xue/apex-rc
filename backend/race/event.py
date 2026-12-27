@@ -1,0 +1,70 @@
+"""What makes two laps comparable. Plain, canonical values and a short hash of them."""
+
+from __future__ import annotations
+
+import dataclasses
+import functools
+import hashlib
+import importlib.metadata
+import json
+import subprocess
+from dataclasses import dataclass
+
+from ..adapters.pilot import lines
+from ..adapters.pilot.drivers import DriverSpec, policy_digest
+from ..paths import RACING
+from ..simulation import surfaces, vehicle
+from . import course
+
+RULES_VERSION = "1"
+HANDLING = ("simulation", "simcade")
+GRIPS = {"dry": 1.0, "damp": 0.8, "wet": 0.6}
+
+
+def key(d: dict) -> str:
+    return hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:16]
+
+
+@dataclass(frozen=True)
+class Event:
+    """Same for every car in a race."""
+
+    track: str = "Austin"
+    direction: str = "forward"
+    grip: float = 1.0  # true friction / nominal friction, everywhere
+
+    def __post_init__(self):
+        object.__setattr__(self, "grip", round(float(self.grip), 3))
+        if not 0.4 <= self.grip <= 1.2:
+            raise ValueError(f"grip must be between 0.4 and 1.2, got {self.grip:g}")
+        if self.track not in lines.tracks():
+            raise ValueError(f"unknown track {self.track!r}")
+        if self.direction not in lines.DIRECTIONS:
+            raise ValueError(f"direction must be forward or reverse, got {self.direction!r}")
+
+    def identity(self) -> dict:
+        c = course.load(self.track, self.direction)
+        s = lines.start_state(self.track, self.direction, self.grip)
+        return dict(track=self.track, direction=self.direction, grip=self.grip, course=c.digest, start=[round(v, 6) for v in (*s.state, s.accel)],
+                    physics=vehicle.VERSION, surfaces=surfaces.VERSION, rules=RULES_VERSION, dt=vehicle.DT)
+
+    @property
+    def key(self) -> str:
+        return key(self.identity())
+
+    def record_class(self, handling: str) -> str:
+        """Laps with the same one may be ranked against each other. The opponent does not matter."""
+        return key(dict(event=self.key, handling=handling))
+
+
+@functools.lru_cache(maxsize=1)
+def software() -> dict:
+    """What can change a controller's lap in the last digits."""
+    v = {p: importlib.metadata.version(p) for p in ("numpy", "scipy", "osqp", "torch", "gymkhana")}
+    r = subprocess.run(["git", "-C", str(RACING), "rev-parse", "HEAD"], capture_output=True, text=True)
+    return dict(v, racing=r.stdout.strip() or "unknown")
+
+
+def ghost_key(event: Event, spec: DriverSpec) -> str:
+    return key(dict(event=event.identity(), driver=dataclasses.asdict(spec), software=software(),
+                    policy=None if spec.seed is None else policy_digest(spec.seed)))
