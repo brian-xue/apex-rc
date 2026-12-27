@@ -3,6 +3,7 @@
 //   node e2e/drive.mjs latency    steering keys at a standstill: key to first drawn wheel movement
 //   node e2e/drive.mjs retries    warm restarts: key to countdown
 //   node e2e/drive.mjs endurance  practice for 30 minutes: memory of all processes, clock, frames
+// With driving assistance: ASSIST="Driving Coach" node e2e/drive.mjs lap
 import { execFileSync } from "node:child_process";
 import { chromium } from "playwright-core";
 
@@ -20,6 +21,7 @@ try {
   await page.getByRole("button", { name: "Start race" }).waitFor({ timeout: 30000 });
   const gpu = await page.evaluate(() => { const g = document.createElement("canvas").getContext("webgl2"), e = g?.getExtension("WEBGL_debug_renderer_info"); return e ? g.getParameter(e.UNMASKED_RENDERER_WEBGL) : "none"; });
   console.log("renderer:", gpu);
+  if (process.env.ASSIST) await page.locator('[data-k="help"] label', { hasText: process.env.ASSIST }).click();
   if (what === "lap") {
     await page.evaluate(() => carGame.autopilot({ v: 7, lateral: 3.5 }));
     await page.getByRole("button", { name: "Start race" }).click();

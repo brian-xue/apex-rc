@@ -17,6 +17,7 @@ from backend.race.event import Event, key
 from backend.race.recording import COLUMNS
 from backend.simulation import controls as controls_module
 from backend.simulation.controls import Controls, Intent
+from backend.simulation.surfaces import GRASS, GRAVEL
 from backend.simulation.worker import Race
 from tools.players import KINDS, Feet, Follower, Steerer, ride
 
@@ -182,7 +183,7 @@ def test_reverse_is_always_the_players(mode):
 
 # ---------------------------------------------------------------- spins, grass, standing across the road
 @pytest.mark.parametrize("handling", HANDLING)
-@pytest.mark.parametrize("turned, place, ends", [(-0.4, 180.0, "blocked"), (1.5, 180.0, "lost"), (-0.9, 180.0, "driving"), (-0.6, 130.0, "off")])
+@pytest.mark.parametrize("turned, place, ends", [(-0.4, 180.0, "blocked"), (1.5, 180.0, "blocked"), (-0.9, 180.0, "driving"), (-0.6, 130.0, "off")])
 def test_in_a_spin_the_ai_brakes(handling, turned, place, ends):
     """Nobody steers. The car goes on slowly where it can, and otherwise it stands and the player has the pedals."""
     r = race(SPEED, handling)
@@ -243,22 +244,24 @@ def test_the_ai_does_not_creep_into_a_wall(speed, turned):
     assert (r.phase, r.assistant.view()["state"], r.assistant.pedals) == ("driving", "driving", AI)
 
 
-@pytest.mark.parametrize("mode", [SPEED, STEERING])
-@pytest.mark.parametrize("side", [-1, 1])
-def test_back_from_the_grass(mode, side):
-    """Beside the road, looking along it: slowly back, and on."""
+BESIDE = [(GRASS, 130.0, 2.0), (GRASS, 130.0, -2.0), (GRAVEL, 52.0, -2.6)]
+
+
+@pytest.mark.parametrize("mode, ground, station, off", [(m, *p) for m in (SPEED, STEERING) for p in BESIDE] + [(STEERING, GRAVEL, 54.0, -2.6)])  # at 56 m a wall begins
+def test_back_to_the_road(mode, ground, station, off):
+    """Beside the road, looking along it: slowly back, and on. Gravel takes 3 m/s^2, more than the AI would use on the road at this pace."""
     e = Event("Austin")
     a = Attempt(load("Austin"), e)
     line = lines.track_of("Austin", "forward", "L2").ref
     c = Controls("simcade", 9.51, 1.0, 0.33)
     h = Assistant.at(e, Help(mode, 0.6), c)
-    i = int(a.course.center.idx(a.course.s0 + 130.0))  # room beside the road here
-    off = 2.0 * side
+    i = int(a.course.center.idx(a.course.s0 + station))
     x, y = a.course.points[i] + off * a.course.normal[i]
     a.vehicle.reset((float(x), float(y), 0.0, 1.0, float(a.course.center.psi[i]), 0.0, 0.0))
     a.timer.i, a.timer.offset = i, off
     a.under = a.course.under(x, y, math.cos(a.vehicle.state[4]), math.sin(a.vehicle.state[4]))
     a.tires_in = 0
+    assert a.under == [ground] * 4
     steer, feet = Steerer(line, **KINDS["normal"]), Feet()
     fastest = 0.0
     for _ in range(1200):
@@ -271,6 +274,54 @@ def test_back_from_the_grass(mode, side):
         if a.tires_in == 4 and abs(h.advisor.advice.offset) < 0.4:
             break
     assert a.tires_in == 4 and fastest < 3.6
+
+
+def test_beside_a_wall_is_not_in_front_of_it():
+    """Back from the gravel, the car stands along the wall and points to the middle of the road. The AI goes on, and nobody has to back up."""
+    r = race(SPEED)
+    put(r, s=55.8, offset=-0.77, turned=0.35)
+    step(r, Intent(), EVERY + 1)
+    assert (r.assistant.view()["state"], r.assistant.pedals) == ("driving", AI)
+    step(r, Intent(), 100)
+    assert r.phase == "driving" and r.attempt.vehicle.state[3] > 0.5
+
+
+@pytest.mark.parametrize("mode", [SPEED, STEERING])
+def test_a_wall_begins_on_the_way_back(mode):
+    """No way forward: the car stops in front of the wall. The player backs up a little, and then it gets back to the road."""
+    r = race(mode)
+    put(r, s=55.0, offset=-2.6, speed=1.0)
+    a, h = r.attempt, r.assistant
+    steer, feet, backed = Follower(), Feet(), 0
+    for _ in range(3000):
+        if a.tires_in == 4 and abs(h.advisor.advice.offset) < 0.4:
+            break
+        if h.advisor.advice.state == "blocked" and a.vehicle.state[3] < 0.05:
+            backed, x, y = backed + 1, *a.vehicle.state[:2]
+            while math.dist((x, y), a.vehicle.state[:2]) < 1.5 and r.phase == "driving":
+                step(r, Intent(0.0, 0.5 * (a.vehicle.state[3] < 0.8), 0.0, True))
+            step(r, Intent(brake=1.0), 60)
+        step(r, Intent(steer(a, h), 0.0, 0.0) if mode == SPEED else Intent(0.0, *feet(a, h)))
+        assert r.phase == "driving", a.outcome
+    assert a.tires_in == 4 and 1 <= backed <= 2
+
+
+@pytest.mark.parametrize("turned", [1.8, -1.8, 2.5, -2.5, 3.1])
+def test_turned_round_with_the_pedals_alone(turned):
+    """The AI has the wheel, and the player does no more than the display says: go, or back up in front of a wall."""
+    r = race(STEERING)
+    put(r, turned=turned)
+    a, h, gears, reverse = r.attempt, r.assistant, 0, False
+    for _ in range(3000):
+        z = h.advisor.advice
+        if abs(z.heading) < 0.4:
+            break
+        if (z.state == "blocked") != reverse and a.vehicle.state[3] < 0.05:
+            reverse, gears = not reverse, gears + 1
+        go = a.vehicle.state[3] < 0.8 and (z.state == "blocked") == reverse
+        step(r, Intent(0.0, 0.5 * go, float(not go), reverse))
+        assert r.phase == "driving", a.outcome
+    assert abs(h.advisor.advice.heading) < 0.4 and gears < 12
 
 
 # ---------------------------------------------------------------- the help itself fails
@@ -328,7 +379,7 @@ def test_whoever_does_their_part_gets_round(mode, handling):
         steer, pedals = Follower(keys=False), Feet(late=15)
     a, h = ride(e, Help(mode, 0.6), handling, steer, pedals, 200.0)
     assert (a.outcome, a.valid) == ("finished", True), (a.outcome, a.timer.progress)
-    assert 0.9 < a.lap_time / h.advisor.plan.lap_time < 1.15
+    assert 0.9 < a.lap_time / h.advisor.plan.lap_time < (1.25 if mode == SPEED else 1.15)  # the AI on the pedals waits for whoever steers
 
 
 def test_too_fast_is_still_too_fast():
@@ -380,6 +431,24 @@ def test_the_advice_is_calm(handling):
         return int(((d[1:] * d[:-1] < 0) & (abs(d[1:]) > least) & (abs(d[:-1]) > least)).sum()) / a.t
 
     assert swings(wheel, 0.03) < 1.0 and swings(hints, 0.02) < 1.0
+
+
+def test_after_a_close_moment_the_ai_is_in_no_hurry():
+    """The car points at an edge for a moment. The speed falls at once and then rises by 6 m/s^2, the more to catch up the slower the pace."""
+    c, lowest = load("Austin"), []
+    i = int(c.center.idx(c.s0 + 20.0))
+    (x, y), yaw = c.points[i], float(c.center.psi[i])
+    for pace in (0.5, 0.8):
+        a, v = Advisor(Plan("Austin", "forward", 1.0, pace), pedals=True), 12.0 * pace
+
+        def look(turned, a=a, v=v):
+            return a.update([float(x), float(y), 0.0, v, yaw + turned, 0.0, 0.0], [0] * 4, 4, (i, 0.0)).speed
+
+        free, close, after = look(0.0), look(0.4), [look(0.0) for _ in range(40)]
+        assert close < 0.5 * free and after[0] == pytest.approx(pace * v + 0.3) and after[-1] == free
+        assert max(np.diff(after)) < 0.3 + 1e-9
+        lowest.append(after[0] / free)
+    assert lowest[0] < lowest[1]
 
 
 def test_advice_depends_on_the_place_and_not_on_the_time():

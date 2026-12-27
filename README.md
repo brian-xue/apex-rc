@@ -37,12 +37,21 @@ Tested so far: keyboard in Chrome on an Apple Silicon Mac, and a simulated game 
 
 A full pedal asks for 50 % of the grip. Settings let you raise that, but braking takes load off the rear axle: much above 50 %, steering while you brake spins the car.
 
+**Driving assistance.** New here, or driving with keys? Choose in the menu who does what:
+
+- *Auto Speed*: you steer, the AI accelerates and brakes in time. Your brake always counts.
+- *Auto Steering*: the AI steers along the racing line, you accelerate and brake. Too fast is still too fast.
+- *Driving Coach*: you do everything, and see where to brake, how fast to be and how far to steer.
+- *Off*: just you and the car.
+
+The pace goes from 50 to 100 %, every hint on screen has a switch, and laps with assistance have their own records. [More about it](docs/assistance.md), with measurements.
+
 ## Modes
 
 - **Race**: one timed lap against an AI, or against your own best lap under the same conditions.
 - **Practice**: lap after lap without an opponent. Practice laps never become the personal best.
 - **Watch**: an AI drives, you look. Pause, jump, slow motion, curves.
-- **Records**: every lap you drove. Replay it, delete it, or export it as CSV and JSON in the telemetry format of the research project.
+- **Records**: every lap you drove, and how it was assisted. Replay it, delete it, or export it as CSV and JSON in the telemetry format of the research project.
 
 After a race, *Compare laps* shows both cars on the road and speed, steering, acceleration and gap at the same place on the track, or against time.
 
@@ -65,6 +74,7 @@ One Python process owns the car and the clock and runs at 100 Hz. The browser se
 | `backend/adapters/pilot/` | the only code that imports the research project |
 | `backend/simulation/` | car, surfaces, controls, clock |
 | `backend/race/` | courses, checkpoints, rules, ghosts, recordings |
+| `backend/assist/` | driving assistance: what a good driver would do now, and who holds which control |
 | `backend/service/`, `backend/records/` | local HTTP and WebSocket service, lap database |
 | `web/src/` | client: input, timeline, renderer, display |
 | `contracts/protocol.md` | what they say to each other |
@@ -89,14 +99,18 @@ On an Apple M4, Chrome at 1920 × 1080, 27 December 2026, with the scripts below
 ```bash
 uv run pytest                                  # vehicle, rules, opponents, service: about 40 s
 uv run python -m tools.check_tracks            # start, checkpoints, walls, surfaces and a clean lap on all 44 layouts
+uv run python -m tools.check_assist            # made-up players with driving assistance on all 44 layouts, dry, damp and wet
+uv run python -m tools.check_recovery          # cars put down beside the road, on every track: does the assistance get them back?
+uv run python -m tools.compare_steering        # who should steer: MPC, learned steering or the assistant's own law
 uv run python -m tools.calibrate               # AI levels: drives about 1,700 laps, 25 minutes
 cd web && npm run build && npm test
 node e2e/drive.mjs lap                         # with the game running: drives Chrome and measures it (also latency, retries, endurance)
 node e2e/loop.mjs                              # clicks through every mode and screen, without network
+node e2e/assist.mjs                            # every kind of driving assistance, from the menu to the records
 node e2e/devices.mjs                           # settings, calibration and driving with a made-up transmitter
 ```
 
-Every pull request runs lint, all tests, the client build and `loop.mjs` on GitHub (`.github/workflows/ci.yml`). GitHub's Macs are shared and sometimes too slow for real time, so a pause for that reason is no failure there. Frame times, delays and the 44 layouts are not part of it: check them on a real Mac.
+Every pull request runs lint, all tests, the client build, `loop.mjs` and `assist.mjs` on GitHub (`.github/workflows/ci.yml`). GitHub's Macs are shared and sometimes too slow for real time, so a pause for that reason is no failure there. Frame times, delays and the 44 layouts are not part of it: check them on a real Mac.
 
 `uv run python -m backend.race.verify var/replays/*.gz` drives recorded laps again from their commands and reports the first difference, if there is one.
 

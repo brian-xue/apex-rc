@@ -6,7 +6,7 @@ line, sideways or turned round gets advice for where it is.
 
 Speed: the braking envelope of the research speed plan, and a short look ahead from the speed the car really has. Steering: the curvature
 ahead, plus feedback on the car's errors with gains for its speed (a linear quadratic regulator on the nominal car). The MPC of the research
-project steers no better here, takes 2 to 40 ms instead of 0.1 ms, and has no answer for a car that stands across the road.
+project steers no better here, takes thirty times as long, and often finds no solution for a car that stands across the road.
 """
 
 from __future__ import annotations
@@ -39,9 +39,10 @@ ROLL = 0.8  # [m/s^2] a rolling car loses without the throttle
 LAG = 0.25  # [s] in which the pedals bring the car to the speed it should have
 SLIDE = (0.09, 0.22)  # [rad] slip angle of the rear tires: no full throttle above the first, coasting above the second
 SPIN, WHIRL = (0.8, 0.5), (7.0, 3.0)  # [rad] sideslip and [rad/s] turning of a spin: beyond the first it begins, below the second it is over
-LOST = (1.3, 0.9)  # [rad] heading error of a car that looks the wrong way, the same
+LOST = (1.6, 1.2)  # [rad] heading error of a car that looks the wrong way, the same
 CREEP = 1.8  # [m/s] for a car that left the road or comes too close to its edge; half of it when it points across the road
 WALL = (0.05, 0.12)  # [m] around a slow car that must stay free to steer past a wall: less than the first is too little, more than the second is enough again
+APPROACH = (0.6, 1.0, 1.4)  # [rad] at which the AI steers back to the line; the steeper ones only where a wall begins ahead
 # While somebody else steers, the AI on the pedals leaves them time:
 REACT, SEES = 0.6, 0.3  # [s] to steer away from an edge, and how far ahead the turn of the car is trusted
 EDGE = 0.25  # [m] the middle of the car stays this far from the edge: walls stand there on the straights
@@ -185,7 +186,7 @@ class Advisor:
     def reset(self):
         self.labels: dict[int, str] = {}  # what the last look ahead said about each point: it only changes for a reason
         self.action, self.since, self.k = GO, 0, 0
-        self.state, self.blocked, self.calm, self.hint = "driving", False, math.inf, 0.0
+        self.state, self.blocked, self.beside, self.approach, self.calm, self.hint = "driving", False, False, APPROACH[0], math.inf, 0.0
         self.advice = Advice()
 
     # ------------------------------------------------------------------
@@ -199,15 +200,24 @@ class Advisor:
         a = self.advice = Advice(s=float(s), offset=float(e), heading=wrap(yaw - float(p.ref.psi[i])))
         vx, vy = v * math.cos(slip), v * math.sin(slip)
         _, rear = slip_angles(vx, vy, r, delta, self.params)
-        grip = mix(under, v)[0]
+        grip, drag = mix(under, v)
         a.state = self.state = self._state(a.heading, v, vx, slip, r, tires_in)
-        self.blocked = a.state not in ("spin", "lost") and v < 3.0 and abs(a.heading) > 0.3 and self._blocked(x, y, yaw, max(vx, 0.0), delta, a.heading)
+        self.beside, way, self.approach = tires_in == 0, self.approach, APPROACH[0]
+        if a.state == "lost":
+            self.blocked = v < 3.0 and self._cornered(x, y, yaw, max(vx, 0.0), delta if wheel is None else wheel, a.heading)
+        elif a.state not in ("driving", "off"):
+            self.blocked = False
+        elif self.beside:
+            self.approach = self._way_back(a, x, y, yaw, v, grip, way)
+            self.blocked = self.approach is None
+        else:
+            self.blocked = v < 3.0 and abs(a.heading) > 0.3 and self._blocked(x, y, yaw, max(vx, 0.0), delta, a.heading)
         if self.blocked:
             a.state = "blocked"
         a.steer = self._steer(a, v, vx, slip, r, kappa, delta if wheel is None else wheel)
         a.hint = self._hint(a, x, y, yaw, v, slip, r)
         a.speed = self._speed(a, v, slip, r, across, kappa, grip, tires_in)
-        a.accel = self._accel(a, v, r, delta, rear, grip)
+        a.accel = self._accel(a, v, r, delta, rear, grip, drag)
         a.corner, a.corner_in = p.next_corner(a.s)
         self._look_ahead(a, v)
         self.k += 1
@@ -225,18 +235,53 @@ class Advisor:
         return "off" if tires_in == 0 else "driving"
 
     def _blocked(self, x, y, yaw, v, delta, heading) -> bool:
-        """The car points at a wall. Would it still get past, if it went on like this for as long as it needs to stop, and then turned away at full lock?"""
-        lock, go = -math.copysign(STEER_MAX, heading), v * 0.15 + v * v / 8.0
-        on, off = max(math.ceil(go / 0.2), 1), math.ceil(abs(heading) / self.car["bend"] / 0.1) + 1
-        wheel, ds = np.r_[np.full(on, delta), np.full(off, lock)], np.r_[np.full(on, go / on), np.full(off, 0.1)]
-        beta = np.arctan(self.car["lr"] / self.car["L"] * np.tan(wheel))  # how a slow car rolls
+        """The car points at a wall. Would it still get past, if it went on like this for as long as it needs to stop, and then turned away at full lock?
+        Only the half of the car on that side counts: on the other side it may stand along a wall."""
+        side = math.copysign(1.0, heading)
+        return self._hits(*self._roll(x, y, yaw, (_stop(v), delta), (abs(heading) / self.car["bend"] + 0.1, -side * STEER_MAX)), WALL[self.blocked], side)
+
+    def _cornered(self, x, y, yaw, v, delta, heading) -> bool:
+        """The car is being turned round, and a wall is so close that it has to back up first. Then it needs room for more than a few centimetres."""
+        way = (0.8, -math.copysign(STEER_MAX, heading)) if self.blocked else (_stop(v) + 0.2, delta)
+        return self._hits(*self._roll(x, y, yaw, way), WALL[self.blocked])
+
+    def _roll(self, x, y, yaw, *parts):
+        """The places a slow car comes through. ``parts``: metres, and the wheel angle for them."""
+        n = [math.ceil(far / 0.15) for far, _ in parts]
+        ds, wheel = np.repeat([far / k for (far, _), k in zip(parts, n)], n), np.repeat([angle for _, angle in parts], n)
+        beta = np.arctan(self.car["lr"] / self.car["L"] * np.tan(wheel))
         turned = yaw + np.cumsum(np.cos(beta) * np.tan(wheel) / self.car["L"] * ds)
-        px, py = x + np.cumsum(np.cos(turned + beta) * ds), y + np.cumsum(np.sin(turned + beta) * ds)
-        g, free = self.plan.geometry, WALL[self.blocked]
-        dx, dy = np.array([1, 1, -1, -1]) * (g.length / 2 + free), np.array([1, -1, -1, 1]) * (g.width / 2 + free)
+        return x + np.cumsum(np.cos(turned + beta) * ds), y + np.cumsum(np.sin(turned + beta) * ds), turned
+
+    def _way_back(self, a: Advice, x, y, yaw, v, grip, now: float | None) -> float | None:
+        """Beside the road. How steeply can the car go back without touching a wall that begins ahead? ``now``: how it did so far."""
+        p, L, d = self.plan, self.car["L"], 0.15
+        k = self._gain(v)
+        tightest = min(self.car["bend"], 0.6 * G * p.grip * grip / max(v, 1.0) ** 2)
+        for angle in dict.fromkeys((now or APPROACH[0], *APPROACH)):  # no other way without need
+            px, py, turned, e, psi, s, way = x, y, yaw, a.offset, a.heading, a.s, []
+            while len(way) < 30 and abs(e) > 0.3:
+                road = p.kappa[int(s / p.step) % p.n]
+                wheel = _within(math.atan(L * road) - k[0] * _within(e, angle * k[2] / k[0]) - k[1] * v * math.sin(psi) - k[2] * psi)
+                bend = _within(math.tan(wheel) / L, tightest)
+                turned, psi = turned + bend * d, psi + (bend - road * math.cos(psi)) * d
+                px, py, e, s = px + math.cos(turned) * d, py + math.sin(turned) * d, e + math.sin(psi) * d, s + math.cos(psi) * d
+                way.append((px, py, turned))
+            if not way or not self._hits(*np.array(way).T, WALL[angle != now]):
+                return angle
+        return None
+
+    def _hits(self, px, py, turned, free: float, side: float = 0.0) -> bool:
+        """Does a car at these places touch a wall, with this much room around it? ``side``: only its left (1) or right (-1) half."""
+        g = self.plan.geometry
+        wide = g.width / 2 + free
+        dx, dy = np.array([1, 1, -1, -1]) * (g.length / 2 + free), np.array([1, 0, 0, 1]) * side * wide if side else np.array([1, -1, -1, 1]) * wide
         c, n = np.cos(turned)[:, None], np.sin(turned)[:, None]
         bodies = shapely.polygons(np.stack([px[:, None] + c * dx - n * dy, py[:, None] + n * dx + c * dy], axis=-1))
         return g.wall_tree.query(bodies, predicate="intersects").size > 0
+
+    def _gain(self, v) -> list[float]:
+        return self._k[min(max(round(v * 10), 10), len(self._k) - 1)]
 
     # ------------------------------------------------------------------ steering
     def _steer(self, a: Advice, v, vx, slip, r, kappa, wheel) -> float:
@@ -244,19 +289,19 @@ class Advisor:
         if a.state == "spin":  # against the turn if the car turns on the spot, else the wheels point where the car goes
             return -math.copysign(STEER_MAX, r) if abs(r) > WHIRL[0] else _within(slip) if abs(slip) < 1.6 else 0.0
         if vx < -0.05 and (v < 3.0 or abs(slip) > 2.4):  # backwards everything is mirrored
-            return _within(1.5 * (psi - _within(0.8 * e, 0.5)))
+            return _within(1.5 * (psi - (0.0 if self.beside else _within(0.8 * e, 0.5))))  # beside the road straight back: there may be a wall in between
         if a.state == "lost":  # the shorter way round; from the middle of it, the way that leads back to the line
             return math.copysign(STEER_MAX, e if abs(psi) > 2.6 and abs(r) < 1.0 else -psi)
         c, ahead = self.car, self.plan.ref.kappa_at(a.s + v * 0.05)
-        k = self._k[min(max(round(v * 10), 10), len(self._k) - 1)]
-        most = 0.6 * k[2] / k[0]  # far from the line it is approached at 35 degrees, not faster
+        k = self._gain(v)
+        most = (self.approach or 0.0) * k[2] / k[0]  # far from the line it is approached at this angle, not faster. Without a way back it goes along the road
         right = math.atan(c["L"] * ahead) + c["under"] * v * v * ahead  # steady cornering
         drift = c["lr"] * kappa - v * v * kappa / c["rear"]
         return _within(right - k[0] * _within(e, most) - k[1] * v * math.sin(psi + slip) - k[2] * (psi + drift) - k[3] * (r - v * kappa) - k[4] * (wheel - right))
 
     def _hint(self, a: Advice, x, y, yaw, v, slip, r) -> float:
-        """Aims at the line a little ahead, from where the car will be when somebody has seen it and moved."""
-        if a.state in ("driving", "off"):
+        """Aims at the line a little ahead, from where the car will be when somebody has seen it and moved. Beside the road there may be a wall in between."""
+        if a.state == "driving":
             late, course = HINT["late"], yaw + slip + 0.5 * r * HINT["late"]
             x, y, yaw = x + v * late * math.cos(course), y + v * late * math.sin(course), yaw + r * late
             px, py, _ = self.plan.ref.pose_at(a.s + v * late + max(HINT["least"], HINT["ahead"] * v))
@@ -290,8 +335,9 @@ class Advisor:
         if not self.pedals:
             return best
         best = min(best, self._leeway(a, v, slip, r, across, kappa, grip))
-        self.calm = min(best, max(self.calm, v) + CALM * EVERY * DT)  # down at once, up again without haste
-        return min(best, self.calm)
+        # down at once, and up again without haste: the slower the pace somebody chose, the further down
+        self.calm = min(best, max(self.calm, self.plan.pace * v) + CALM * EVERY * DT)
+        return self.calm
 
     def _leeway(self, a: Advice, v, slip, r, across, kappa, grip) -> float:
         """A car that drifts towards an edge has to turn away before it gets there, and whoever steers needs time to see it."""
@@ -302,9 +348,9 @@ class Advisor:
         room = max(p.half_width - EDGE - math.copysign(across, course * across), 0.08)
         side = 0.6 * max(FULL["a_lat_cap"] * p.grip * grip + math.copysign(v * v * kappa, course * kappa), 1.5)  # [m/s^2] left to turn away with
         drift = side * (math.sqrt(REACT**2 + 2 * room / side) - REACT)  # [m/s] across the road that can still be stopped
-        return max(drift / abs(math.sin(_within(course, 1.5))), CREEP * (1.0 - 0.5 * min(abs(a.heading) / LOST[1], 1.0)))
+        return max(drift / abs(math.sin(_within(course, 1.5))), CREEP * (1.0 - 0.5 * min(abs(a.heading) / 0.9, 1.0)))
 
-    def _accel(self, a: Advice, v, r, delta, rear, grip) -> float:
+    def _accel(self, a: Advice, v, r, delta, rear, grip, drag) -> float:
         p = self.plan
         if a.state in ("spin", "lost", "blocked", "backwards") and (self.pedals or a.state == "spin"):  # stop, as firmly as the player could
             return -1.15 * FULL["a_dec"] * p.grip
@@ -317,7 +363,8 @@ class Advisor:
         spare = math.sqrt(1.0 - 0.95 * cornering**2)
         steady = 1.0 - min(max((abs(rear) - SLIDE[0]) / (SLIDE[1] - SLIDE[0]), 0.0), 1.0)
         if accel > 0.0:
-            return min(accel, p.limits["a_acc"] * grip * spare * steady)
+            accel = min(accel, p.limits["a_acc"] * grip * spare * steady)
+            return min(accel + drag, 10.2 * g) if drag else accel  # out of the gravel it takes nearly all the grip there is
         return max(accel, -1.15 * FULL["a_dec"] * g * max(spare, 0.3) * max(steady, 0.15))
 
     # ------------------------------------------------------------------ what comes
@@ -374,6 +421,11 @@ class Advisor:
             else:
                 out.append([a, b, z])
         return [(start + a * ds, start + b * ds, z) for a, b, z in out]
+
+
+def _stop(v: float) -> float:
+    """[m] a slow car still rolls until it stands"""
+    return 0.02 + v * 0.15 + v * v / 8.0
 
 
 def _within(x: float, most: float = STEER_MAX) -> float:

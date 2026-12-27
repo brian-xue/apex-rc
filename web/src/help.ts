@@ -53,13 +53,13 @@ const KIND: Record<string, string> = { hairpin: "Hairpin", tight: "Tight", mediu
 
 /** The one thing to say now. ``keys``: what the player calls the key for reverse. */
 export function cue(a: AssistView, v: number, keys: { reverse: string }): Cue | null {
-  const warn = (text: string, detail: string): Cue => ({ kind: "warn", text, detail, way: 0 }), mine = a.pedals === "you", still = v < 0.4;
+  const warn = (text: string, detail: string): Cue => ({ kind: "warn", text, detail, way: 0 }), mine = a.pedals === "you", steers = a.steering === "you", still = v < 0.4;
   if (a.state === "failed") return warn("Assistance has stopped", "You have all the controls");
   if (a.state === "spin") return warn("Spin", mine ? "Brake until the car stands" : "The AI brakes");
-  if (a.state === "blocked") return still ? warn("Wall ahead", `Back up with ${keys.reverse}`) : warn("Wall ahead", a.steering === "you" ? "Steer away from it" : "Brake");
-  if (a.state === "lost") return warn("Wrong way round", mine ? "Turn the car round" : "The AI stops");
+  if (a.state === "blocked") return still ? warn("Wall ahead", `Back up with ${keys.reverse}`) : warn("Wall ahead", steers ? "Steer away from it" : "Brake");
+  if (a.state === "lost") return warn("Wrong way round", !mine ? "The AI stops" : steers ? "Turn the car round" : "Drive slowly, the AI turns it");
   if (a.state === "backwards") return warn("Backwards", `${keys.reverse} changes to forwards`);
-  if (a.state === "off") return warn("Off the road", a.steering === "you" ? "Steer back slowly" : "Slowly, the AI steers back");
+  if (a.state === "off") return warn("Off the road", !mine ? "Steer back" : steers ? "Steer back slowly" : "Drive slowly, the AI steers back");
   const c = a.corner, name = c ? `${KIND[c.kind] ?? "Corner"} ${c.side}` : "", speed = c && mine ? `${Math.round(c.speed * 3.6)} km/h` : "";
   if (mine && a.brake_in != null && a.brake_in <= Math.max(REACT * v, 0.5) && v > 1) return { kind: "brake", side: c?.side, text: "Brake", detail: c ? `${name}, ${speed}` : "", way: 0 };
   const from = Math.max(8, 2.2 * v);
