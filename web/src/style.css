@@ -75,3 +75,19 @@ select { width: 100%; font-size: 1.5rem; font-weight: 600; background: #ffffff12
 dl { display: grid; grid-template-columns: auto auto; gap: 0 1rem; font-size: 1.2rem; } dt { color: var(--soft); } dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
 @media (max-width: 860px) { .menu { grid-template-columns: 1fr; } .preview { order: 3; } .overlay.screen { place-items: start center; } }
 @media (prefers-reduced-motion: reduce) { .banner.count span, .bar::after { animation: none; } }
+
+/* settings */
+.settings { width: min(1120px, 100%); display: grid; grid-template-columns: 1fr 1fr; gap: 1.8rem 3rem; align-content: start; }
+.settings header { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; }
+.settings section { display: grid; gap: .8rem; align-content: start; } .settings h2 { font-size: 1.7rem; font-weight: 700; } .settings h3 { margin: 0; font-size: 1.25rem; }
+.settings p { color: var(--soft); line-height: 1.35; } .settings p.step { color: var(--paper); font-size: 1.4rem; font-weight: 600; }
+.slider { display: grid; grid-template-columns: 11rem 1fr 7rem; gap: .8rem; align-items: center; } .slider output { font-variant-numeric: tabular-nums; font-weight: 600; }
+.pad .slider { grid-template-columns: 9rem 1fr 3.4rem; line-height: 1.15; }
+input[type=range], input[type=checkbox] { accent-color: var(--red); } input[type=range] { width: 100%; } input[type=checkbox] { width: 1.15rem; height: 1.15rem; margin: 0; }
+.toggle { display: flex; gap: .6rem; align-items: center; cursor: pointer; }
+.keymap { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; } .keymap button { display: flex; justify-content: space-between; font-weight: 400; } .keymap b { font-weight: 700; }
+.pad { display: grid; gap: .7rem; padding: 1rem; border: 1px solid var(--line); border-radius: 8px; }
+.bars { display: grid; gap: .35rem; } .bars label { display: grid; grid-template-columns: 5.5rem 1fr; align-items: center; }
+.bars label div, .progress { position: relative; height: .6rem; border-radius: 3px; background: #ffffff1c; overflow: hidden; }
+.bars i, .progress i { position: absolute; top: 0; bottom: 0; left: 0; width: 0; background: var(--cyan); } .bars i.gas { background: var(--green); } .bars i.stop { background: var(--red); }
+@media (max-width: 860px) { .settings { grid-template-columns: 1fr; } }

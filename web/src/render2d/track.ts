@@ -20,6 +20,8 @@ export function drawTrack(c: Course): { below: Container; above: Container } {
   below.addChild(new Graphics().rect(x0 - m, y0 - m, x1 - x0 + 2 * m, y1 - y0 + 2 * m).fill(tile(ground.grass, 5)),
     new Graphics().rect(x0 - m, y0 - m, x1 - x0 + 2 * m, y1 - y0 + 2 * m).fill(tile(ground.patches, 31)));
 
+  below.children[1].alpha = 0.25; // drawn strong and shown faint: smoother steps
+
   const gravel = new Graphics();
   for (const ring of c.gravel) gravel.poly(ring).fill(tile(ground.gravel, 2.2)).stroke({ width: 0.07, color: 0x9c8a62, alpha: 0.55, alignment: 0.5 });
   below.addChild(gravel);

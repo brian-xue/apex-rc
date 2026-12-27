@@ -30,6 +30,7 @@ export class Game {
   private live: net.Live | null = null;
   private attempt = "";
   private invalid: string | null = null;
+  private standing = false; // paused: the last state still says that the car drives
   private ending: Ending | null = null;
   private lastSent = 0;
   private intent: Intent = { steer: 0, throttle: 0, brake: 0, gear: "F" };
@@ -84,7 +85,7 @@ export class Game {
   }
   private restartKey = "";
   suspend(why: string) { this.live?.tell("suspend", { reason: why }); }
-  resume() { this.input.enabled = true; this.live?.tell("resume"); this.on.onRunning(); }
+  resume() { this.standing = false; this.input.enabled = true; this.live?.tell("resume"); this.on.onRunning(); }
 
   private fresh() {
     this.timeline.reset();
@@ -92,6 +93,7 @@ export class Game {
     this.hud.clear();
     this.invalid = null;
     this.ending = null;
+    this.standing = false;
     this.count = "";
     this.input.start();
   }
@@ -125,7 +127,10 @@ export class Game {
       this.input.enabled = false;
       if (e.outcome === "wall") this.renderer.impact();
       this.on.onEnd(this.ending);
+    } else if (e.event === "resumed") {
+      this.standing = false;
     } else if (e.event === "suspended" || e.event === "held") {
+      this.standing = true;
       if (this.prepared?.mode !== "practice" && e.event === "suspended") this.invalid = REASONS.suspended;
       this.on.onSuspended(e.reason ?? "");
     } else if (e.event === "died") {
@@ -151,11 +156,11 @@ export class Game {
   private frame() {
     const now = performance.now(), newest = this.timeline.newest, tl = this.timeline;
     this.send(false);
-    const tick = tl.tick(now), car = tl.at(tick), t = tick / 100, driving = newest?.phase === "driving";
+    const tick = tl.tick(now), car = tl.at(tick), t = tick / 100, driving = newest?.phase === "driving" && !this.standing && !this.ending;
     const mode = this.prepared!.mode, ghost = this.ghost && tick >= 0 && mode !== "practice" ? this.ghost.pose(t) : null;
     const over = this.ghost ? t - this.ghost.duration : 0;
     this.renderer.draw({
-      now, car, ghost, ghostOpacity: over > 0 ? Math.max(0, 0.6 - over * 0.3) : 0.6, moving: driving || newest?.phase === "countdown", view: this.settings.view,
+      now, car, ghost, ghostOpacity: over > 0 ? Math.max(0, 0.6 - over * 0.3) : 0.6, moving: driving || (newest?.phase === "countdown" && !this.standing), view: this.settings.view,
     });
     const end = this.ending?.event;
     const best = this.prepared!.best, target = this.ghost?.rec.meta;

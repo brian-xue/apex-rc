@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from ..adapters.pilot import lines
 from ..adapters.pilot.drivers import DriverSpec, policy_digest
 from ..paths import RACING
-from ..simulation import surfaces, vehicle
+from ..simulation import controls, surfaces, vehicle
 from . import course
 
 RULES_VERSION = "1"
@@ -54,7 +54,7 @@ class Event:
 
     def record_class(self, handling: str) -> str:
         """Laps with the same one may be ranked against each other. The opponent does not matter."""
-        return key(dict(event=self.key, handling=handling))
+        return key(dict(event=self.key, handling=handling, controls=controls.VERSION))
 
 
 @functools.lru_cache(maxsize=1)

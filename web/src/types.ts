@@ -38,7 +38,7 @@ export interface DriverSpec {
   controller: string; seed: number | null; line: string; v_cap: number; a_acc: number; a_dec: number; a_lat: number; weights?: Record<string, number>;
 }
 export interface Order {
-  mode: Mode; track: string; direction: string; grip: number; handling: Handling;
+  mode: Mode; track: string; direction: string; grip: number; handling: Handling; power?: number;
   opponent?: { level?: string; driver?: DriverSpec; replay?: string };
 }
 export interface Prepared {

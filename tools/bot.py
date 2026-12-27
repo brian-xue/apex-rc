@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import collections
 import json
 import math
 import time
@@ -30,7 +31,7 @@ def http(base, path, body=None):
 class Bot:
     """Aims at a point on the middle of the road, brakes for the curvature ahead."""
 
-    def __init__(self, course: dict, a_lat=4.0, v_max=8.0):
+    def __init__(self, course: dict, a_lat=4.0, v_max=8.0, a_dec=3.5):
         self.p = np.array(course["center"]).reshape(-1, 2)
         self.ds, n = course["ds"], len(self.p)
         t = np.unwrap(np.arctan2(*np.diff(np.r_[self.p, self.p[:1]], axis=0).T[::-1]))
@@ -39,7 +40,7 @@ class Bot:
         v = np.minimum(v_max, np.sqrt(a_lat / np.maximum(k, 1e-3)))
         for _ in range(2):
             for i in range(n - 1, -1, -1):
-                v[i] = min(v[i], math.sqrt(v[(i + 1) % n] ** 2 + 2 * 3.5 * self.ds))
+                v[i] = min(v[i], math.sqrt(v[(i + 1) % n] ** 2 + 2 * a_dec * self.ds))
         self.v = v
 
     def __call__(self, s: dict) -> dict:
@@ -50,6 +51,42 @@ class Bot:
         steer = math.atan(2 * 0.33 * math.sin(a) / ahead) / 0.4189
         e = self.v[(i + 1) % len(self.v)] - s["v_mps"]
         return dict(steer=max(-1, min(1, steer)), throttle=max(0.0, min(1.0, 0.4 * e)), brake=max(0.0, min(1.0, -0.4 * e - 0.05)), gear="F")
+
+
+class Keys:
+    """The same driver with nothing but keys: on or off, 100 ms late, no press shorter than 40 ms."""
+
+    def __init__(self, bot: Bot, late: int = 10):
+        self.bot, self.late, self.seen, self.steer, self.held = bot, late, collections.deque(), 0, 0
+
+    def __call__(self, s: dict) -> dict:
+        self.seen.append(s)
+        if len(self.seen) <= self.late:
+            return dict(steer=0, throttle=0, brake=0, gear="F")
+        o, t = dict(self.seen.popleft()), self.late * 0.01  # sees the past, and knows roughly where that leads
+        a = o["yaw"] + o["slip"]
+        o.update(x=o["x"] + o["v_mps"] * t * math.cos(a), y=o["y"] + o["v_mps"] * t * math.sin(a), yaw=o["yaw"] + o["yaw_rate"] * t)
+        want = self.bot(o)
+        turn = want["steer"] * 0.4189 - s["delta"]
+        key = 1 if turn > 0.06 else -1 if turn < -0.06 else 0
+        self.held += 1
+        if key != self.steer and self.held >= 4:
+            self.steer, self.held = key, 0
+        return dict(steer=self.steer, throttle=float(want["throttle"] > 0.15), brake=float(want["brake"] > 0.25), gear="F")
+
+
+def lap(driver, attempt, handling: str, power: float = 0.5, lag: int = 2, limit_s: float = 150.0):
+    """Drives an attempt through the player's controls, in this process and much faster than real time."""
+    from backend.simulation.controls import Controls, Intent
+
+    a, p = attempt, attempt.vehicle.params(1.0)
+    controls = Controls(handling, p["a_max"], a.event.grip, p["lf"] + p["lr"], power)
+    controls.reset(float(a.vehicle.state[2]))
+    waiting = [Intent()] * lag
+    while a.outcome is None and a.t < limit_s:
+        waiting.append(Intent.of(driver(a.view())))
+        a.tick(*controls(waiting.pop(0), *(float(a.vehicle.state[i]) for i in (3, 6, 5))))
+    return a
 
 
 async def race(base: str, order: dict, laps: int = 1, drive=None, on_state=None, timeout=200.0) -> dict:

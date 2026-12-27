@@ -58,6 +58,7 @@ class Order(BaseModel):
     direction: Literal["forward", "reverse"] = "forward"
     grip: float = Field(1.0, ge=0.4, le=1.2)
     handling: Literal["simulation", "simcade"] = "simulation"
+    power: float = Field(0.5, ge=0.3, le=0.9)  # share of the grip that a full pedal asks for
     opponent: Opponent | None = None
 
 

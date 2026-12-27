@@ -69,7 +69,7 @@ def test_a_race_from_countdown_to_wall_and_retry(base):
 
     r = asyncio.run(race(base, dict(track="Austin", opponent=dict(level="normal")), laps=3, drive=into_the_wall, timeout=60))
     ends = [e for e in r["events"] if e.get("event") == "end"]
-    assert [e["outcome"] for e in ends] == ["wall"] * 3
+    assert [e["outcome"] for e in ends] == ["wall"] * 3, r["events"]
     assert len({e["tick"] for e in ends}) == 1  # the same inputs from the same start: the same accident
     assert all(z["saved"] and not z["best"] for z in r["results"])
     first = [s for s in seen if s["attempt"] == seen[0]["attempt"]]

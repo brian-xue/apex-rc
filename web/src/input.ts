@@ -7,6 +7,7 @@ export interface PadProfile {
   throttle: { button: number } | Axis;
   brake: { button: number } | Axis;
   deadZone: number; curve: number; // curve 1: straight, above: finer around the middle
+  reverse: number; retry: number; pause: number; // buttons, -1: none
 }
 export type Action = "left" | "right" | "throttle" | "brake" | "reverse" | "retry" | "pause" | "camera";
 export type Keys = Record<Action, string[]>;
@@ -19,7 +20,7 @@ export const DEFAULT_KEYS: Keys = {
   reverse: ["KeyX"], retry: ["KeyR"], pause: ["Escape", "KeyP"], camera: ["KeyC"],
 };
 export const STANDARD_PAD: PadProfile = {
-  steer: { index: 0, left: -1, center: 0, right: 1 }, throttle: { button: 7 }, brake: { button: 6 }, deadZone: 0.06, curve: 1.6,
+  steer: { index: 0, left: -1, center: 0, right: 1 }, throttle: { button: 7 }, brake: { button: 6 }, deadZone: 0.06, curve: 1.6, reverse: 1, retry: 3, pause: 9, // B, Y, menu
 };
 export const DEFAULT_INPUT: InputSettings = { keys: DEFAULT_KEYS, device: "auto", mouseSpan: 0.5, pads: {} };
 
@@ -125,17 +126,24 @@ export class Input {
         k.throttle = Math.max(k.throttle, t);
         k.brake = Math.max(k.brake, b);
       }
-      if (!this.settings.pads[pad.id]) {
-        this.press(pad, 1, () => { this.gear = this.gear === "F" ? "R" : "F"; }); // B
-        this.press(pad, 3, () => this.onAction("retry")); // Y
-        this.press(pad, 9, () => this.onAction("pause")); // menu
-      }
+      this.press(pad, p.reverse, () => { this.gear = this.gear === "F" ? "R" : "F"; });
+      this.press(pad, p.retry, () => this.onAction("retry"));
+      this.press(pad, p.pause, () => this.onAction("pause"));
     }
     return k;
   }
+  /** While a panel is open: retry, or press the button in focus. */
+  panel(retry: () => void, ok: () => void) {
+    const pad = this.pad();
+    if (this.enabled || !pad) return;
+    const p = this.settings.pads[pad.id] ?? STANDARD_PAD;
+    this.press(pad, p.retry, retry);
+    if (pad.mapping === "standard" && p.retry !== 0) this.press(pad, 0, ok); // A
+  }
   private press(pad: Gamepad, i: number, f: () => void) {
+    if (i < 0) return;
     const now = pad.buttons[i]?.pressed ?? false, key = `${pad.id}/${i}`;
-    if (now && !this.pads[key] && this.enabled) f();
+    if (now && this.pads[key] === false) f(); // not if it was already down when we first looked
     this.pads[key] = now;
   }
 }

@@ -57,7 +57,7 @@ class Race:
         self.arrivals = ArrivalTimes(table) if table is not None else None
         self.attempt = Attempt(c, e, endless=self.mode == "practice")
         p = self.attempt.vehicle.params(1.0)
-        self.controls = Controls(self.handling, p["a_max"], e.grip, p["lf"] + p["lr"])
+        self.controls = Controls(self.handling, p["a_max"], e.grip, p["lf"] + p["lr"], order["power"])
         self.run_up = lines.run_up(e.track, e.direction, COUNTDOWN_S, DT, self.attempt.start.state[3])
         self.dt = DT
         self.phase = "ready"  # countdown, driving, suspended, ended
@@ -156,7 +156,7 @@ class Race:
             self.pending = []
         else:
             now = self.held or Intent()
-        a.tick(*self.controls(now, float(a.vehicle.state[3]), float(a.vehicle.state[6])))
+        a.tick(*self.controls(now, *(float(a.vehicle.state[i]) for i in (3, 6, 5))))
         self.k += 1
         self.publish(a.view())
         self.flush()

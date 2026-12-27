@@ -26,12 +26,20 @@ After setup the game runs offline. `car-game setup --all-tracks` installs all 22
 | Esc or P | pause (the lap no longer counts) |
 | C, mouse wheel | camera turns with the car, zoom |
 
-A standard gamepad works without setup: left stick, triggers, B for reverse, Y to retry.
+A standard gamepad works without setup: left stick, triggers, B for reverse, Y to retry. In the settings you can calibrate any other device that the browser shows as a game controller, such as an RC transmitter on a USB simulator cable, and change keys, dead zones, sound and camera.
+
+**Handling.** The car is the same in both modes; only the way from your fingers to it differs.
+
+- *Simcade* smooths the steering, keeps grip for cornering when you accelerate or brake, and helps to catch slides. Made for keys.
+- *Simulation* passes everything straight to the car.
+
+A full pedal asks for 50 % of the grip. Settings let you raise that, but braking takes load off the rear axle: much above 50 %, steering while you brake spins the car.
 
 ## Rules
 
 - A lap counts if the car passes every checkpoint in order, and at least one tire stays on the road (the white line and the curbs' road side belong to it).
 - Four tires off: the lap no longer counts, but you can drive on.
+- Roads can be dry, damp or wet (100, 80 or 60 % grip). Curbs, grass and gravel have less grip, and grass and gravel slow the car down.
 - Touching a wall ends the attempt. Walls stand along the straights; corners have run-off.
 - The gap compares times at the same place on the road, whatever line you take.
 
@@ -56,6 +64,7 @@ In ordinary driving the car is the research vehicle: `tests/test_vehicle.py` rep
 uv run pytest                                  # vehicle, rules, service: about 20 s
 cd web && npm run build && npm test
 node e2e/drive.mjs lap                         # with the game running: drives Chrome and measures it
+node e2e/devices.mjs                           # settings, calibration and driving with a made-up transmitter
 ```
 
 Data goes to `var/` (or `CAR_GAME_HOME`).

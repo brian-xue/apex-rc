@@ -10,11 +10,18 @@ export function random(seed: number) { // mulberry32: the same scenery every tim
   };
 }
 
-function canvas(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void, repeat = false): Texture {
-  const el = document.createElement("canvas");
+function canvas(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void, repeat = false, shrink = 1): Texture {
+  let el = document.createElement("canvas");
   el.width = w;
   el.height = h;
   draw(el.getContext("2d")!);
+  for (let k = 1; k < shrink; k *= 2) { // browsers dither gradients: averaging removes the pattern before it is enlarged
+    const half = document.createElement("canvas");
+    half.width = el.width / 2;
+    half.height = el.height / 2;
+    half.getContext("2d")!.drawImage(el, 0, 0, half.width, half.height);
+    el = half;
+  }
   const t = Texture.from(el);
   t.source.autoGenerateMipmaps = true;
   if (repeat) t.source.style.addressMode = "repeat";
@@ -22,7 +29,7 @@ function canvas(w: number, h: number, draw: (c: CanvasRenderingContext2D) => voi
 }
 
 /** A tile of many small dabs that fits its own edges. */
-function dabs(size: number, base: string, kinds: { n: number; colors: string[]; r: [number, number]; long?: number; soft?: boolean }[], seed: number): Texture {
+function dabs(size: number, base: string, kinds: { n: number; colors: string[]; r: [number, number]; long?: number; soft?: boolean }[], seed: number, shrink = 1): Texture {
   return canvas(size, size, (c) => {
     const rnd = random(seed);
     c.fillStyle = base;
@@ -46,7 +53,7 @@ function dabs(size: number, base: string, kinds: { n: number; colors: string[]; 
         c.fill();
       }
     }
-  }, true);
+  }, true, shrink);
 }
 
 export function groundTextures() {
@@ -55,7 +62,7 @@ export function groundTextures() {
       { n: 260, colors: ["#6a954a55", "#7ba85855", "#64904655"], r: [30, 90], soft: true },
       { n: 5200, colors: ["#5f8a4266", "#82ae5e66", "#75a15366", "#57803d55"], r: [0.8, 1.7], long: 3.2 },
     ], 1),
-    patches: dabs(512, "#00000000", [{ n: 60, colors: ["#3f6b2c38", "#b7c97a30", "#3f6b2c30"], r: [50, 150], soft: true }], 2),
+    patches: dabs(512, "#00000000", [{ n: 60, colors: ["#3f6b2ce0", "#b7c97ac0", "#3f6b2cc0"], r: [50, 150], soft: true }], 2, 8),
     asphalt: dabs(512, "#4a4c50", [
       { n: 120, colors: ["#43454a55", "#54565b55"], r: [30, 90], soft: true },
       { n: 9000, colors: ["#5d606666", "#3b3d4166", "#6a6d7244", "#33353966"], r: [0.6, 1.4] },

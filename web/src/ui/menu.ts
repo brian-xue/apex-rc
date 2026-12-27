@@ -36,7 +36,7 @@ export class Menu {
   private set<K extends keyof Settings>(k: K, v: Settings[K]) { this.s[k] = v; this.act.changed(); this.draw(); }
 
   order(): Order | null {
-    const s = this.s, base = { track: s.track, direction: s.direction, grip: s.grip, handling: s.handling };
+    const s = this.s, base = { track: s.track, direction: s.direction, grip: s.grip, handling: s.handling, power: s.power };
     if (s.mode === "practice") return { mode: "practice", ...base };
     if (s.opponent === "best" && s.mode === "race") return this.best ? { mode: "personal", ...base } : null;
     if (s.opponent === "custom" && s.custom) return { mode: s.mode, ...base, opponent: { driver: s.custom } };
@@ -63,7 +63,7 @@ export class Menu {
       ["grip", choice("Road", Object.entries(this.cat.grips).map(([k, g]) => ({ value: String(g), text: GRIPS[k] ?? k, note: `grip ${Math.round(g * 100)} %` })), String(s.grip), (v) => this.set("grip", +v))],
     ];
     if (s.mode !== "watch") rows.push(["handling", choice("Handling", [
-      { value: "simulation" as const, text: "Simulation", note: "direct" }, { value: "simcade" as const, text: "Simcade", note: "smoothed, with help" }], s.handling, (v) => this.set("handling", v))]);
+      { value: "simcade" as const, text: "Simcade", note: "helps you, good for keys" }, { value: "simulation" as const, text: "Simulation", note: "no help at all" }], s.handling, (v) => this.set("handling", v))]);
     if (s.mode !== "practice") rows.push(["opponent", choice(s.mode === "watch" ? "Driver" : "Opponent", opponents, s.opponent, (v) => this.set("opponent", v))]);
     for (const [k, el] of rows) el.dataset.k = k;
 
