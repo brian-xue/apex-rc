@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image, ImageDraw
+from scipy.ndimage import gaussian_filter1d
 from scipy.spatial import cKDTree
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
@@ -144,6 +145,9 @@ class Course:
         if len(idx) < 4:
             return None
         p, n = self.points[idx], self.normal[idx]
+        # on the inside of a hairpin, the band ends before the point around which the road turns: beyond it, it would fold over itself
+        turn = 1.0 / np.maximum(np.sign(a) * gaussian_filter1d(self.center.kappa, 4, mode="wrap")[idx], 1e-3)
+        a, b = (np.sign(z) * np.minimum(abs(z), most * turn)[:, None] for z, most in ((a, 0.80), (b, 0.96)))
         z = Polygon(np.r_[p + a * n, (p + b * n)[::-1]])
         z = z if z.is_valid else z.buffer(0)
         return None if z.is_empty else z
@@ -165,7 +169,7 @@ class Course:
                                           -side * (w + o["gravel_to"])))
         legal = self.geometry.legal
         r = self.geometry.res * 0.7  # closes the gaps between cells that touch at a corner: for the picture, not for the contact check
-        self.walls = unary_union(self.geometry.wall_boxes).buffer(r, join_style="mitre").buffer(-r, join_style="mitre").simplify(0.04)
+        self.walls = unary_union(self.geometry.wall_boxes).buffer(r, join_style="mitre").buffer(-r, join_style="mitre").simplify(0.07).buffer(0.02, join_style="mitre")
         self.curbs = [z for z in curbs if z is not None]
         self.curbs = [z for z in self.curbs if z.difference(legal).area > 0.02]
         # no gravel on the road, in front of a wall, or on another part of the track

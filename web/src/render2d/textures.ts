@@ -22,7 +22,7 @@ function canvas(w: number, h: number, draw: (c: CanvasRenderingContext2D) => voi
 }
 
 /** A tile of many small dabs that fits its own edges. */
-function dabs(size: number, base: string, kinds: { n: number; colors: string[]; r: [number, number]; long?: number }[], seed: number): Texture {
+function dabs(size: number, base: string, kinds: { n: number; colors: string[]; r: [number, number]; long?: number; soft?: boolean }[], seed: number): Texture {
   return canvas(size, size, (c) => {
     const rnd = random(seed);
     c.fillStyle = base;
@@ -32,6 +32,15 @@ function dabs(size: number, base: string, kinds: { n: number; colors: string[]; 
       c.fillStyle = k.colors[Math.floor(rnd() * k.colors.length)];
       for (const dx of [0, -size, size]) for (const dy of [0, -size, size]) {
         if (x + dx < -9 * r || x + dx > size + 9 * r || y + dy < -9 * r || y + dy > size + 9 * r) continue;
+        if (k.soft) {
+          const g = c.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r), color = c.fillStyle as string;
+          g.addColorStop(0, k.colors[i % k.colors.length]);
+          g.addColorStop(1, `${k.colors[i % k.colors.length].slice(0, 7)}00`);
+          c.fillStyle = g;
+          c.beginPath(); c.arc(x + dx, y + dy, r, 0, 7); c.fill();
+          c.fillStyle = color;
+          continue;
+        }
         c.beginPath();
         c.ellipse(x + dx, y + dy, r * (k.long ?? 1), r, a, 0, 7);
         c.fill();
@@ -43,12 +52,12 @@ function dabs(size: number, base: string, kinds: { n: number; colors: string[]; 
 export function groundTextures() {
   return {
     grass: dabs(512, "#6f9a4e", [
-      { n: 260, colors: ["#6a954a26", "#7ba85826", "#64904626"], r: [24, 70] },
+      { n: 260, colors: ["#6a954a55", "#7ba85855", "#64904655"], r: [30, 90], soft: true },
       { n: 5200, colors: ["#5f8a4266", "#82ae5e66", "#75a15366", "#57803d55"], r: [0.8, 1.7], long: 3.2 },
     ], 1),
-    patches: dabs(512, "#00000000", [{ n: 70, colors: ["#3f6b2c1c", "#b7c97a18", "#3f6b2c14"], r: [30, 110], long: 1.5 }], 2),
+    patches: dabs(512, "#00000000", [{ n: 60, colors: ["#3f6b2c38", "#b7c97a30", "#3f6b2c30"], r: [50, 150], soft: true }], 2),
     asphalt: dabs(512, "#4a4c50", [
-      { n: 120, colors: ["#43454a22", "#54565b22"], r: [30, 80] },
+      { n: 120, colors: ["#43454a55", "#54565b55"], r: [30, 90], soft: true },
       { n: 9000, colors: ["#5d606666", "#3b3d4166", "#6a6d7244", "#33353966"], r: [0.6, 1.4] },
     ], 3),
     gravel: dabs(512, "#cdb98f", [

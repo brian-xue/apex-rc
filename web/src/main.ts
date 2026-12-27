@@ -3,6 +3,7 @@ import "@fontsource/barlow-condensed/600.css";
 import "@fontsource/barlow-condensed/700.css";
 import "@fontsource/barlow-condensed/700-italic.css";
 import "./style.css";
+import { autopilot } from "./autopilot.ts";
 import { Game } from "./game.ts";
 import { Input } from "./input.ts";
 import * as net from "./net.ts";
@@ -66,7 +67,8 @@ async function begin() {
     if (s.input.keys.retry.includes(e.code)) { e.preventDefault(); actions.retry(); }
   });
   addEventListener("wheel", (e) => { if (game.running) { s.view.zoom = Math.max(0.6, Math.min(1.8, s.view.zoom * Math.exp(-e.deltaY / 900))); settings.save(s); } }, { passive: true });
-  Object.assign(globalThis, { carGame: { game, perf: game.perf, settings: s } });
+  Object.assign(globalThis, { carGame: { game, perf: game.perf, settings: s, input, start,
+    autopilot: (o?: { v: number; lateral: number }) => { input.read = autopilot(() => game.course, () => game.newest, o); } } });
   home();
 }
 begin().catch((e: Error) => show(h("section.panel", { role: "alert" }, h("h2", "The game cannot start"), h("p", e.message))));

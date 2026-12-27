@@ -38,6 +38,7 @@ export class Game {
   private timer = 0;
   private restarts = 0;
   running = false;
+  get newest() { return this.timeline.newest; }
 
   private renderer: Renderer; private hud: Hud; private input: Input; private settings: Settings; private on: Listener;
   constructor(renderer: Renderer, hud: Hud, input: Input, settings: Settings, on: Listener) {

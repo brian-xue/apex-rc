@@ -148,11 +148,11 @@ export class TopDown implements Renderer {
   private camera(s: Scene, p: Pose, c: CarState | null, dt: number) {
     const cam = this.cam, { width, height } = this.app.screen, v = c?.v_mps ?? 7, slip = c?.slip ?? 0, reduced = s.view.reducedMotion;
     const speed = reduced ? 7 : v;
-    const tall = (10.5 + Math.min(8.5, speed * 0.85)) / s.view.zoom; // metres from top to bottom
-    const scale = Math.max(height / tall, width / 42 / s.view.zoom);
+    const tall = (9 + Math.min(7, speed * 0.7)) / s.view.zoom; // metres from top to bottom
+    const scale = Math.max(height / tall, width / 36 / s.view.zoom);
     const course = p.yaw + (Math.abs(slip) < 0.8 ? slip : 0);
     const settled = v > 1.5 && Math.abs(slip) < 0.7; // in a spin the picture does not turn
-    const ahead = Math.min(v * 0.62, tall * 0.3);
+    const ahead = Math.min(v * 0.62, tall * 0.36);
     const angle = s.view.rotate ? course : Math.PI / 2;
     const tx = p.x + ahead * Math.cos(course), ty = p.y + ahead * Math.sin(course);
     if (cam.fresh) Object.assign(cam, { x: tx, y: ty, angle, scale, fresh: false });
