@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, "ci/**"]
+    branches: [main]
 
 permissions:
   contents: read
@@ -59,7 +59,8 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check backend tests tools
       - run: uv run car-game setup --no-client
-      - run: uv run pytest
+      - run: uv run pytest --ignore tests/test_service.py
+      - run: uv run pytest tests/test_service.py -n 0 # in real time: nothing else may run beside it
 
   game:
     name: Play through in Chrome

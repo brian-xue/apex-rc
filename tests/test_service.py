@@ -14,7 +14,7 @@ import pytest
 import websockets
 
 from backend.records.store import Store
-from tools.bot import http, race
+from tools.bot import Paused, http, race
 
 
 @pytest.fixture(scope="module")
@@ -42,6 +42,17 @@ def base(home):
     finally:
         p.terminate()
         p.wait(10)
+
+
+def driven(base, order, **how):
+    """A race. A shared computer (CI is set) may be too slow for a moment, and then the game pauses: there it gets two more chances."""
+    for left in (2, 1, 0) if os.environ.get("CI") else (0,):
+        try:
+            return asyncio.run(race(base, order, **how))
+        except Paused as e:
+            print("paused:", e)
+            if not left:
+                raise
 
 
 def status_of(base, path, headers=None, body=None):
@@ -72,12 +83,12 @@ def test_a_race_from_countdown_to_wall_and_retry(base):
         seen.append(s)
         return dict(steer=1.0, throttle=0.3, brake=0, gear="F")
 
-    r = asyncio.run(race(base, dict(track="Austin", opponent=dict(level="normal")), laps=3, drive=into_the_wall, timeout=60))
+    r = driven(base, dict(track="Austin", opponent=dict(level="normal")), laps=3, drive=into_the_wall, timeout=60)
     ends = [e for e in r["events"] if e.get("event") == "end"]
     assert [e["outcome"] for e in ends] == ["wall"] * 3, r["events"]
     assert len({e["tick"] for e in ends}) == 1  # the same inputs from the same start: the same accident
     assert all(z["saved"] and not z["best"] for z in r["results"])
-    first = [s for s in seen if s["attempt"] == seen[0]["attempt"]]
+    first = [s for s in seen if s["attempt"] == r["prepared"]["attempt"]]
     ticks = [s["tick"] for s in first]
     assert ticks[0] == -300 and ticks == list(range(-300, ticks[-1] + 1))  # one state per tick, none lost
     assert first[300]["x"] == pytest.approx(-0.3599, abs=1e-3) and first[300]["v_mps"] == pytest.approx(8.4)
@@ -115,7 +126,7 @@ def test_against_the_own_best(base, home, monkeypatch):
                                  lap_time=ghost["lap_time"], splits=ghost["splits"], complete=True, ghost=None, ghost_meta=None), table)
     assert mine["best"] and ghosts.ghost_key(Event("Austin"), ghosts_spec()) == s["ghost"]
     n = len(here.history(100))
-    r = asyncio.run(race(base, dict(order, mode="personal"), drive=lambda s: dict(steer=1.0, throttle=0.3, brake=0, gear="F"), timeout=30))
+    r = driven(base, dict(order, mode="personal"), drive=lambda s: dict(steer=1.0, throttle=0.3, brake=0, gear="F"), timeout=30)
     assert r["prepared"]["ghost"] == mine["replay"] and r["prepared"]["ghost_meta"]["label"] == "You"
     assert r["prepared"]["best"]["lap_time"] == ghost["lap_time"]
     assert not r["results"][0]["best"] and here.best(s["record_class"])["replay"] == mine["replay"]

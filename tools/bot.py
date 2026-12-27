@@ -89,6 +89,10 @@ def lap(driver, attempt, handling: str, power: float = 0.5, lag: int = 2, limit_
     return a
 
 
+class Paused(RuntimeError):
+    """The game paused itself, for example because this computer fell behind."""
+
+
 async def race(base: str, order: dict, laps: int = 1, drive=None, on_state=None, timeout=200.0) -> dict:
     """Prepares, starts, drives. -> {prepared, results, events, states, prepare_s, gaps}"""
     t0 = time.perf_counter()
@@ -116,6 +120,8 @@ async def race(base: str, order: dict, laps: int = 1, drive=None, on_state=None,
                         await ws.send(json.dumps(dict(v=1, type="input", attempt=attempt, seq=seq, **drive(m))))
                 elif m["type"] == "restarted":
                     attempt = m["attempt"]
+                elif m.get("event") in ("suspended", "held"):
+                    raise Paused(m["reason"])
                 elif m["type"] in ("event", "saved"):
                     out["events"].append(m)
                     if m["type"] == "saved":
@@ -134,6 +140,6 @@ if __name__ == "__main__":
     a = p.parse_args()
     r = asyncio.run(race(a.url, dict(track=a.track, opponent=dict(level="normal")), a.laps, timeout=200 * a.laps))
     for e in r["events"]:
-        if e.get("event") in ("end", "invalid", "suspended") or e["type"] == "saved":
+        if e.get("event") in ("end", "invalid") or e["type"] == "saved":
             print({k: v for k, v in e.items() if k not in ("v", "type", "ghost_splits")})
     print("prepared in", round(r["prepare_s"], 2), "s;", r["states"], "states")
