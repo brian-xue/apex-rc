@@ -193,6 +193,8 @@ def test_practice_keeps_its_fastest_lap(tmp_path, monkeypatch):
     a = lap(Keys(Bot(r.course.drawing(), 4.0, 7.0, 3.4)), r.attempt, "simcade", limit_s=175.0)
     assert a.outcome is None and len(a.laps) == 2 and all(z["valid"] for z in a.laps), a.laps
     r.phase = "driving"
+    r.work.extend([0.001] * 70_000)
+    assert len(r.work) == 60_000
     r.put_away()
     r.put_away()
     (kind, _, meta, table), = [m for m in sent if m[0] == "result"]

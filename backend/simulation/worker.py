@@ -13,6 +13,7 @@ import gc
 import gzip
 import json
 import traceback
+from collections import deque
 from time import perf_counter
 
 import numpy as np
@@ -69,7 +70,7 @@ class Race:
         self.phase = "ready"  # countdown, driving, suspended, ended
         self.ranked = True
         self.pending, self.held, self.ack, self.heard = [], None, 0, 0.0
-        self.work, self.late = [], []
+        self.work, self.late = deque(maxlen=60_000), deque(maxlen=60_000)  # [s] per tick, of the last ten minutes
 
     def described(self) -> dict:
         s = self.attempt.start
@@ -173,7 +174,7 @@ class Race:
 
     def save(self):
         about, recording = self.attempt.kept()
-        ms = lambda z: [round(float(v) * 1e3, 3) for v in np.percentile(z, (50, 99, 100))] if len(z) else []  # noqa: E731
+        ms = lambda z: [round(float(v) * 1e3, 3) for v in np.percentile(list(z), (50, 99, 100))] if z else []  # noqa: E731
         self.send(("result", self.id, dict(self.described(), ranked=self.ranked, laps=self.attempt.laps, tick_ms=ms(self.work), late_ms=ms(self.late), **about), recording.table.copy()))
 
     def put_away(self):
@@ -224,6 +225,8 @@ def main(pipe):
                 kind = m[0]
                 if kind == "quit":
                     return
+                if kind == "leave" and race and race.base != m[1]:
+                    continue  # another race has been prepared since
                 if kind in ("prepare", "leave") and race:
                     race.put_away()
                 if kind == "prepare":

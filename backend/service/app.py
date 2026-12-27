@@ -267,7 +267,8 @@ def create() -> FastAPI:
         g = game()
         if g.player is not None:
             return await ws.close(4409, "The game is already open in another window")
-        me = g.player = Player(ws)
+        me, mine = Player(ws), g.order.get("attempt")
+        g.player = me
         sender = asyncio.create_task(me.send_forever())
         try:
             while True:
@@ -277,8 +278,10 @@ def create() -> FastAPI:
                     g.link.send("input", m)
                 elif kind == "ping":
                     me.event(dict(v=1, type="pong", t=m.get("t")))
-                elif kind in ("start", "resume", "leave"):
+                elif kind in ("start", "resume"):
                     g.link.send(kind)
+                elif kind == "leave":
+                    g.link.send(kind, mine)
                 elif kind in ("restart", "suspend"):
                     g.link.send(kind, str(m.get("key" if kind == "restart" else "reason", ""))[:40])
         except (WebSocketDisconnect, json.JSONDecodeError, RuntimeError):
@@ -286,7 +289,7 @@ def create() -> FastAPI:
         finally:
             sender.cancel()
             g.player = None
-            g.link.send("suspend", "disconnected")
+            g.link.send("leave", mine)  # the page starts anew after a lost connection; laps of a practice are saved
 
     if STATIC.is_dir():
         app.mount("/", StaticFiles(directory=STATIC, html=True))

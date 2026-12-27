@@ -32,8 +32,9 @@ export class Viewer {
   private renderer: Renderer; private hud: Hud; private settings: Settings; private sound: (car: CarState | null, live: boolean) => void;
   constructor(renderer: Renderer, hud: Hud, settings: Settings, sound: (car: CarState | null, live: boolean) => void) {
     this.renderer = renderer; this.hud = hud; this.settings = settings; this.sound = sound;
+    this.el.addEventListener("click", (e) => { if (e.detail) (document.activeElement as HTMLElement | null)?.blur(); }); // after the mouse, Space is play and pause again
     addEventListener("keydown", (e) => {
-      if (!this.running || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!this.running || e.metaKey || e.ctrlKey || e.altKey || (e.code === "Space" && e.target instanceof HTMLButtonElement)) return;
       const jump = { ArrowLeft: -1, ArrowRight: 1, Comma: -0.05, Period: 0.05 }[e.code];
       if (jump) this.go(this.t + jump);
       else if (e.code === "Space") this.toggle();

@@ -135,6 +135,24 @@ def ghosts_spec():
     return levels.driver_of("Austin", "forward", 1.0, "normal")
 
 
+def test_a_late_goodbye_does_not_end_the_next_race(base):
+    async def go():
+        first = websockets.connect(base.replace("http", "ws") + "/v1/live", origin=base)
+        prepared(base, track="Austin", mode="practice")
+        ws = await first
+        s = prepared(base, track="Austin", mode="practice")
+        await ws.close()
+        await asyncio.sleep(0.2)
+        async with websockets.connect(base.replace("http", "ws") + "/v1/live", origin=base) as ws:
+            await ws.send(json.dumps(dict(type="start")))
+            async with asyncio.timeout(5):
+                while (m := json.loads(await ws.recv()))["type"] != "state":
+                    pass
+                return m["attempt"] == s["attempt"]
+
+    assert asyncio.run(go())
+
+
 def test_silence_suspends_and_the_lap_no_longer_counts(base):
     async def go():
         a = http(base, "/v1/attempts", dict(track="Austin", mode="practice"))["attempt"]

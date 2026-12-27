@@ -71,7 +71,7 @@ async function begin() {
   const actions = { compare: (e: Ending) => { compare(e).catch((x: Error) => fail(x.message)); }, retry: () => { over = false; game.retry(); }, menu: () => { over = false; game.close(); home(); } };
   const menu = new Menu(cat, s, { start, records: () => { show(records.el, true); void records.open(); }, settings: () => { options.open(); show(options.el, true); }, changed: () => settings.save(s) });
   const options = new SettingsScreen(s, { back: () => { options.close(); home(); }, changed: () => { settings.save(s); audio.levels(); } });
-  setInterval(() => input.panel(() => { if (game.running) actions.retry(); }, () => (document.activeElement as HTMLElement | null)?.click()), 40);
+  setInterval(() => input.panel(() => { if (game.running && !viewer.running) actions.retry(); }, () => (document.activeElement as HTMLElement | null)?.click()), 40);
   addEventListener("click", (e) => { if ((e.target as Element).closest?.("button, .choice")) audio.play("click"); });
 
   function home() { hud.el.hidden = true; document.body.classList.remove("racing"); show(menu.el, true); void menu.refresh(); }
@@ -100,10 +100,10 @@ async function begin() {
     else { s.view.rotate = !s.view.rotate; settings.save(s); }
   };
   addEventListener("keydown", (e) => { // while a panel is open, the driving keys rest
-    if (input.enabled || !game.running || e.metaKey || e.ctrlKey) return;
+    if (input.enabled || !game.running || viewer.running || e.metaKey || e.ctrlKey) return;
     if (s.input.keys.retry.includes(e.code)) { e.preventDefault(); actions.retry(); }
   });
-  addEventListener("wheel", (e) => { if (game.running) { s.view.zoom = Math.max(0.6, Math.min(1.8, s.view.zoom * Math.exp(-e.deltaY / 900))); settings.save(s); } }, { passive: true });
+  addEventListener("wheel", (e) => { if (game.running || viewer.running) { s.view.zoom = Math.max(0.6, Math.min(1.8, s.view.zoom * Math.exp(-e.deltaY / 900))); settings.save(s); } }, { passive: true });
   Object.assign(globalThis, { carGame: { game, viewer, perf: game.perf, settings: s, input, audio, start,
     autopilot: (o?: { v: number; lateral: number }) => { input.read = autopilot(() => game.course, () => game.newest, o); } } });
   home();

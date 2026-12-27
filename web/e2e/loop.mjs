@@ -29,6 +29,10 @@ try {
   await p.mouse.click(box.x + box.width * 0.13, box.y + 40);
   const t = await p.evaluate(() => carGame.viewer.t);
   assert.ok(t > 0.5 && t < 6, `jumped to ${t}`);
+  const before = await p.evaluate(() => carGame.game.newest.attempt);
+  await p.keyboard.press("KeyR"); // no new race behind the curves
+  await p.waitForTimeout(300);
+  assert.equal(await p.evaluate(() => carGame.game.newest.attempt), before);
   await click("Show by time");
   assert.equal(await p.locator(".charts figure").count(), 3);
   await shot("compare-time");

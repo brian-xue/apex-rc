@@ -71,6 +71,19 @@ One Python process owns the car and the clock and runs at 100 Hz. The browser se
 
 In ordinary driving the car is the research vehicle: `tests/test_vehicle.py` replays recorded research runs and allows 0.01 mm of difference. In spins, below 2 m/s and in reverse, a body-frame version of the same tire model takes over, because the research model never loses speed in a spin.
 
+## Measured
+
+On an Apple M4, Chrome at 1920 × 1080, 27 December 2026, with the scripts below:
+
+| | Result | Target |
+| --- | --- | --- |
+| Frames over 20 ms in 30 minutes | 0 of 108,018 | at most 1 % |
+| Key press to the first picture with a turned wheel, 500 presses | 95 % within 49 ms | 80 ms |
+| Retry to countdown, 100 retries | 95 % within 30 ms | 250 ms |
+| Drift of the simulation clock within 10 minutes | 1.1 ms | 50 ms |
+| Memory growth, minute 5 to 30 | 2.7 % | 10 % |
+| Layouts with a clean AI lap and no fault | 44 of 44 | all |
+
 ## Develop
 
 ```bash
