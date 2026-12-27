@@ -1,39 +1,8 @@
 // Clicks through the whole game in Chrome: race, compare, records, replay, export, delete, watch, custom AI, personal best. Start the game first.
-// On a shared computer (CI is set), the game may pause itself because it cannot keep real time. Then this drives on, as a player would, and counts it.
 import assert from "node:assert/strict";
-import { chromium } from "playwright-core";
+import { open } from "./page.mjs";
 
-const shots = process.env.SHOTS, url = process.argv[2] ?? "http://127.0.0.1:8017";
-const b = await chromium.launch({ channel: "chrome", args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--enable-gpu", "--use-angle=metal"] });
-const p = await b.newPage({ viewport: { width: 1440, height: 860 }, acceptDownloads: true });
-const problems = [], shot = (n) => (shots ? p.screenshot({ path: `${shots}/${n}.png` }) : null);
-p.on("pageerror", (e) => problems.push(String(e)));
-p.on("console", (m) => m.type() === "error" && problems.push(m.text()));
-let pauses = 0;
-if (process.env.CI) {
-  await p.exposeFunction("paused", (why) => { pauses++; console.log("paused:", why); });
-  await p.addInitScript(() => {
-    globalThis.driveOn = true;
-    setInterval(() => {
-      const panel = document.querySelector('[aria-label="Paused"]'), why = panel?.innerText.match(/.*(fell behind|stopped sending).*/)?.[0];
-      if (!driveOn || !why) return;
-      panel.querySelector("button").click();
-      paused(why);
-    }, 50);
-  });
-}
-const pause = async () => { // from here on, the next click decides
-  await p.evaluate(() => { globalThis.driveOn = false; });
-  await p.keyboard.press("Escape");
-  await p.getByRole("heading", { name: "Paused" }).waitFor();
-};
-const restart = async () => {
-  const id = await p.evaluate(() => carGame.game.newest.attempt);
-  await p.keyboard.press("KeyR");
-  await p.waitForFunction((id) => carGame.game.newest?.attempt !== id && carGame.game.newest?.phase === "driving", id, { timeout: 40000 });
-};
-const click = (name, o = {}) => p.getByRole("button", { name, ...o }).first().click();
-const driving = () => p.waitForFunction(() => carGame.game.newest?.phase === "driving", null, { timeout: 40000 });
+const { b, p, problems, url, shot, click, driving, pause, restart, slow, failed } = await open();
 try {
   await p.goto(url);
   // a race that ends in a wall, and the comparison with the ghost
@@ -144,10 +113,9 @@ try {
   await p.waitForFunction(() => carGame.input.enabled);
   assert.deepEqual(await p.evaluate(() => carGame.input.read()), { steer: 0, throttle: 0, brake: 0, gear: "F" });
   assert.deepEqual(problems, [], "errors in the page");
-  console.log("the whole loop works; problems: none", pauses ? `; ${pauses} pauses, because this computer is too slow` : "");
+  console.log("the whole loop works; problems: none", slow());
 } catch (e) {
-  await shot("failed");
-  console.log(problems, (await p.locator(".overlay").innerText().catch(() => "")).slice(0, 300));
+  await failed();
   throw e;
 } finally {
   await b.close();

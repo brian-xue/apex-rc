@@ -83,6 +83,7 @@ jobs:
           uv run car-game play --no-browser > shots/service.log 2>&1 &
           for i in $(seq 120); do curl -s localhost:8017/v1/ready | grep -q true && break; sleep 1; done
           SHOTS=shots node web/e2e/loop.mjs
+          SHOTS=shots node web/e2e/assist.mjs
       - name: Keep pictures and log of a failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -125,6 +125,7 @@ export class Audio {
     else if (what === "invalid") { this.beep(330, 0, 0.16, 0.45, "square"); this.beep(247, 0.14, 0.26, 0.45, "square"); }
     else if (what === "finish") [660, 880, 1100, ...(good ? [1320] : [])].forEach((f, i) => this.beep(f, i * 0.1, 0.3, 0.4));
     else if (what === "wall") this.crash();
+    else if (what === "brake") this.beep(784, 0, 0.11, 0.32);
     else if (what === "click") this.beep(700, 0, 0.05, 0.16);
   }
 }

@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from ..simulation.controls import COAST, Controls, Intent
 from ..simulation.vehicle import DT, STEER_MAX
 from . import advisor
-from .advisor import EVERY, PACE, Advisor, Plan
+from .advisor import BRAKE, EVERY, GO, PACE, Advisor, Plan
 
 OFF, SPEED, STEERING, COACH = MODES = ("off", "speed", "steering", "coach")
 GUIDES = ("line", "speed", "steering", "cues", "sound")  # what the client may show
@@ -135,8 +135,10 @@ class Assistant:
         return 0.0 if -1.25 * COAST < accel < 0.0 else round(min(max(accel / self.controls.accel_max, -1.0), 1.0), 2)
 
     def _shown(self, z) -> dict:
-        c = z.corner
-        return dict(state=z.state, s=round(z.s, 2), speed=round(z.speed, 2), steer=round(z.hint, 3), pedal=self._part(z.accel), action=z.action,
+        c, pedal = z.corner, self._part(z.accel)
+        if z.action in (GO, BRAKE):  # a key and a stick are told the same: at least a little of it
+            pedal = max(pedal, 0.1) if z.action == GO else min(pedal, -0.1)
+        return dict(state=z.state, s=round(z.s, 2), speed=round(z.speed, 2), steer=round(z.hint, 3), pedal=pedal, action=z.action,
                     brake_in=None if z.brake_in is None else round(z.brake_in, 1), zones=[[round(p, 1), round(q, 1), k] for p, q, k in z.zones],
                     corner=None if c is None else dict(distance=round(z.corner_in, 1), side="left" if c.left else "right", kind=c.kind, speed=round(c.speed, 1)))
 

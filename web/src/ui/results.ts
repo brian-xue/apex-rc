@@ -1,5 +1,6 @@
 import { OUTCOMES, REASONS, gap, lapTime, side } from "../format.ts";
 import type { Ending } from "../game.ts";
+import { helpLabel } from "../help.ts";
 import { h } from "./dom.ts";
 
 export interface ResultActions { retry(): void; menu(): void; compare?(e: Ending): void }
@@ -18,7 +19,7 @@ export function results(e: Ending, act: ResultActions): HTMLElement {
     return h("tr", h("th", { scope: "row" }, `Sector ${i + 1}`), h("td", lapTime(a)), h("td", lapTime(b)), h("td", { className: d == null ? "" : side(d) }, gap(d)));
   });
   return h("section.panel.result", { role: "dialog", "aria-label": title },
-    h("h2", title), event.time != null ? h("p.final", lapTime(event.time)) : null, h("p", text),
+    h("h2", title), event.time != null ? h("p.final", lapTime(event.time)) : null, h("p", text), prepared.assist ? h("p", `Driven with ${helpLabel(prepared.assist)}.`) : null,
     rows.length ? h("table", h("thead", h("tr", h("th", ""), h("th", "You"), h("th", prepared.mode === "personal" ? "Best" : "Ghost"), h("th", "Gap"))), h("tbody", ...rows)) : null,
     saved && !saved.saved ? h("p.hint", `This lap could not be saved: ${saved.error}. Your previous best is unchanged.`) : null,
     h("div.actions", h("button.primary", { onclick: act.retry, autofocus: true }, "Retry ", h("kbd", "R")),
@@ -27,7 +28,8 @@ export function results(e: Ending, act: ResultActions): HTMLElement {
 }
 
 export function paused(why: string, started: boolean, practice: boolean, act: { resume(): void; retry(): void; menu(): void }): HTMLElement {
-  const text: Record<string, string> = { late: "This computer fell behind the simulation.", device: "The controller was disconnected.", no_input: "The page stopped sending input." };
+  const text: Record<string, string> = { late: "This computer fell behind the simulation.", device: "The controller was disconnected.", no_input: "The page stopped sending input.",
+    assist: "The driving assistance has stopped because of a fault. You have all the controls now. A retry starts it again." };
   return h("section.panel", { role: "dialog", "aria-label": "Paused" }, h("h2", "Paused"), text[why] ? h("p", text[why]) : null,
     started && !practice ? h("p", "You can drive on, but this lap no longer counts.") : null,
     h("div.actions", h("button.primary", { onclick: act.resume, autofocus: true }, "Drive on"), h("button", { onclick: act.retry }, "Retry ", h("kbd", "R")), h("button", { onclick: act.menu }, "Menu")));

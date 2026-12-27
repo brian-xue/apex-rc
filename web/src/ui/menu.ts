@@ -1,8 +1,10 @@
 import { lapTime, trackName } from "../format.ts";
+import { GUIDES, HELP, helpLabel } from "../help.ts";
 import * as net from "../net.ts";
 import type { Settings } from "../settings.ts";
-import type { Catalog, Level, Mode, Order, Result } from "../types.ts";
+import type { Catalog, Hands, HelpMode, Level, Mode, Order, Result } from "../types.ts";
 import { choice, h } from "./dom.ts";
+import { WHO } from "./help.ts";
 import { TrackMap } from "./map.ts";
 
 const MODES: { value: Mode; text: string; about: string }[] = [
@@ -18,7 +20,7 @@ export interface MenuActions { start(order: Order): void; records(): void; setti
 
 export class Menu {
   readonly el = h("main.menu");
-  private map = new TrackMap(560, 380);
+  private map = new TrackMap(560, 340);
   private cat: Catalog; private s: Settings; private act: MenuActions; private results: Result[] = [];
   constructor(cat: Catalog, s: Settings, act: MenuActions) {
     this.cat = cat; this.s = s; this.act = act;
@@ -32,12 +34,15 @@ export class Menu {
   private get track() { return this.cat.tracks.find((t) => t.name === this.s.track)!; }
   private get levels(): Level[] { return this.track.levels[`${this.s.direction}-${this.s.grip}`] ?? []; }
   private get best(): Result | undefined {
-    return this.results.find((r) => r.best && r.track === this.s.track && r.direction === this.s.direction && r.grip === this.s.grip && r.handling === this.s.handling);
+    return this.results.find((r) => r.best && r.track === this.s.track && r.direction === this.s.direction && r.grip === this.s.grip && r.handling === this.s.handling && (r.assist?.mode ?? "off") === this.help);
   }
+  /** The kind of driving help for the next race. */
+  private get help(): HelpMode { return this.cat.assist && this.s.mode !== "watch" ? this.s.help.mode : "off"; }
   private set<K extends keyof Settings>(k: K, v: Settings[K]) { this.s[k] = v; this.act.changed(); this.draw(); }
 
   order(): Order | null {
-    const s = this.s, base = { track: s.track, direction: s.direction, grip: s.grip, handling: s.handling, power: s.power };
+    const s = this.s, help = this.help, assist = { mode: help, pace: s.help.pace, guides: HELP[help].guides.filter((g) => s.help.guides[g]) };
+    const base = { track: s.track, direction: s.direction, grip: s.grip, handling: s.handling, power: s.power, ...(help !== "off" ? { assist } : {}) };
     if (s.mode === "practice") return { mode: "practice", ...base };
     if (s.opponent === "best" && s.mode === "race") return this.best ? { mode: "personal", ...base } : null;
     if (s.opponent === "custom" && s.custom) return { mode: s.mode, ...base, opponent: { driver: s.custom } };
@@ -72,6 +77,21 @@ export class Menu {
   }
   private weights = false;
 
+  /** Below the choice of assistance: who does what, how fast, and what to show. */
+  private helpBox(): Node | null {
+    const z = this.s.help, m = HELP[this.help], who = (what: string, x: Hands) => h("span", what, h(`b.who.${x}`, WHO[x]));
+    if (this.help === "off") return null;
+    const [min, max] = this.cat.assist!.pace, share = (v: number) => `${Math.round(v * 100)} %`, out = h("output", share(z.pace));
+    return h("fieldset.custom.help", h("legend", m.name), h("p", m.about), h("p.hands", who("Steering", m.steering), who("Throttle and brake", m.pedals)),
+      h("label.slider", h("span", "Pace"), h("input", { type: "range", min, max, step: 0.05, value: String(z.pace), oninput: (e: Event) => { z.pace = +(e.target as HTMLInputElement).value; out.textContent = share(z.pace); this.act.changed(); } }), out),
+      h("div.toggles", ...m.guides.map((g) => h("label.toggle", h("input", { type: "checkbox", checked: z.guides[g], onchange: (e: Event) => { z.guides[g] = (e.target as HTMLInputElement).checked; this.act.changed(); } }), h("span", GUIDES[g])))));
+  }
+  private keys(): Node {
+    const k = (...names: string[]) => names.map((n) => h("kbd", n)), m = HELP[this.help];
+    return h("p.keys", ...(m.steering === "you" ? [...k("A", "D"), " steer  "] : []), ...(m.pedals === "you" ? [...k("W"), " throttle  "] : []), ...k("S"), m.pedals === "you" ? " brake  " : " brake, whenever you want  ",
+      ...k("X"), " reverse  ", ...k("R"), " retry. A gamepad works too.");
+  }
+
   draw() {
     const s = this.s, focus = (document.activeElement as HTMLInputElement | null)?.closest(".choice, select")?.getAttribute("data-k");
     if (s.mode !== "practice" && s.opponent !== "custom" && !(s.opponent === "best" && s.mode === "race") && !this.levels.some((l) => l.name === s.opponent)) {
@@ -88,7 +108,9 @@ export class Menu {
       ["grip", choice("Road", Object.entries(this.cat.grips).map(([k, g]) => ({ value: String(g), text: GRIPS[k] ?? k, note: `grip ${Math.round(g * 100)} %` })), String(s.grip), (v) => this.set("grip", +v))],
     ];
     if (s.mode !== "watch") rows.push(["handling", choice("Handling", [
-      { value: "simcade" as const, text: "Simcade", note: "helps you, good for keys" }, { value: "simulation" as const, text: "Simulation", note: "no help at all" }], s.handling, (v) => this.set("handling", v))]);
+      { value: "simcade" as const, text: "Simcade", note: "forgiving, good for keys" }, { value: "simulation" as const, text: "Simulation", note: "direct, best with a gamepad" }], s.handling, (v) => this.set("handling", v))]);
+    const help = s.mode !== "watch" && this.cat.assist ? choice("Driving assistance", this.cat.assist.modes.map((m) => ({ value: m, text: HELP[m].name, note: HELP[m].note })), this.help, (v) => this.set("help", { ...s.help, mode: v })) : null;
+    if (help) help.dataset.k = "help";
     if (s.mode !== "practice") rows.push(["opponent", choice(s.mode === "watch" ? "Driver" : "Opponent", opponents, s.opponent, (v) => this.set("opponent", v))]);
     for (const [k, el] of rows) el.dataset.k = k;
 
@@ -101,8 +123,8 @@ export class Menu {
         this.extra(),
         level?.missing_policy ? h("p.hint", "This driver needs a learned policy. Install it with: uv run car-game setup") : null,
         h("button.primary", { disabled: !order, onclick: () => { const o = this.order(); if (o) this.act.start(o); } }, s.mode === "watch" ? "Watch the lap" : s.mode === "practice" ? "Start practice" : "Start race"),
-        s.mode === "watch" ? null : h("p.keys", h("kbd", "A"), h("kbd", "D"), " steer  ", h("kbd", "W"), " throttle  ", h("kbd", "S"), " brake  ", h("kbd", "X"), " reverse  ", h("kbd", "R"), " retry. A gamepad works too.")),
-      h("section.preview", this.map.el, h("dl", h("dt", "Length"), this.len, h("dt", "Your best"), h("dd", best ? lapTime(best.lap_time) : "–"))));
+        s.mode === "watch" ? null : this.keys()),
+      h("section.preview", this.map.el, h("dl", h("dt", "Length"), this.len, h("dt", "Your best"), h("dd", best ? lapTime(best.lap_time) : "–", best?.assist ? h("small", ` with ${helpLabel(best.assist)}`) : null)), help, this.helpBox()));
     void this.preview();
     if (focus) (this.el.querySelector(`[data-k="${focus}"] input:checked, select[data-k="${focus}"]`) as HTMLElement | null)?.focus();
   }

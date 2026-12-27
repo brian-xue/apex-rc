@@ -24,6 +24,9 @@ export const STANDARD_PAD: PadProfile = {
 };
 export const DEFAULT_INPUT: InputSettings = { keys: DEFAULT_KEYS, device: "auto", mouseSpan: 0.5, pads: {} };
 
+/** What a key is called on screen. */
+export const keyName = (code: string) => code.replace(/^Key|^Digit/, "").replace("ArrowLeft", "←").replace("ArrowRight", "→").replace("ArrowUp", "↑").replace("ArrowDown", "↓").replace("Escape", "Esc");
+
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 export function shaped(v: number, deadZone: number, curve: number): number {
