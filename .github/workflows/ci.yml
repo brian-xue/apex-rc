@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  client:
+    name: Client
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build # checks the types, too
+
+  # The game is made for Macs with Apple silicon, and a lap depends on the last digits: so the simulation is tested on one.
+  simulation:
+    name: Simulation and service
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - &uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - &assets
+        name: Keep maps and policies between runs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gymkhana/maps
+            var/policies
+          key: assets-${{ hashFiles('backend/service/cli.py', 'uv.lock') }}
+      - run: uv sync --locked
+      - run: uv run ruff check backend tests tools
+      - run: uv run car-game setup --no-client
+      - run: uv run pytest --ignore tests/test_service.py
+      - run: uv run pytest tests/test_service.py -n 0 # in real time: nothing else may run beside it
+
+  game:
+    name: Play through in Chrome
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - *checkout
+      - *uv
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - *assets
+      - run: uv sync --locked
+      - run: uv run car-game setup
+      - name: Click through every mode
+        run: |
+          mkdir -p shots
+          uv run car-game play --no-browser > shots/service.log 2>&1 &
+          for i in $(seq 120); do curl -s localhost:8017/v1/ready | grep -q true && break; sleep 1; done
+          SHOTS=shots node web/e2e/loop.mjs
+      - name: Keep pictures and log of a failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: play-through
+          path: shots
+          retention-days: 7

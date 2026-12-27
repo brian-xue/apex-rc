@@ -96,6 +96,8 @@ node e2e/loop.mjs                              # clicks through every mode and s
 node e2e/devices.mjs                           # settings, calibration and driving with a made-up transmitter
 ```
 
+Every pull request runs lint, all tests, the client build and `loop.mjs` on GitHub (`.github/workflows/ci.yml`). GitHub's Macs are shared and sometimes too slow for real time, so a pause for that reason is no failure there. Frame times, delays and the 44 layouts are not part of it: check them on a real Mac.
+
 `uv run python -m backend.race.verify var/replays/*.gz` drives recorded laps again from their commands and reports the first difference, if there is one.
 
 Data goes to `var/` (or `CAR_GAME_HOME`).

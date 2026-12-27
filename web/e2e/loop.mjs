@@ -1,4 +1,5 @@
 // Clicks through the whole game in Chrome: race, compare, records, replay, export, delete, watch, custom AI, personal best. Start the game first.
+// On a shared computer (CI is set), the game may pause itself because it cannot keep real time. Then this drives on, as a player would, and counts it.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 
@@ -8,6 +9,24 @@ const p = await b.newPage({ viewport: { width: 1440, height: 860 }, acceptDownlo
 const problems = [], shot = (n) => (shots ? p.screenshot({ path: `${shots}/${n}.png` }) : null);
 p.on("pageerror", (e) => problems.push(String(e)));
 p.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+let pauses = 0;
+if (process.env.CI) {
+  await p.exposeFunction("paused", (why) => { pauses++; console.log("paused:", why); });
+  await p.addInitScript(() => {
+    globalThis.driveOn = true;
+    setInterval(() => {
+      const panel = document.querySelector('[aria-label="Paused"]'), why = panel?.innerText.match(/.*(fell behind|stopped sending).*/)?.[0];
+      if (!driveOn || !why) return;
+      panel.querySelector("button").click();
+      paused(why);
+    }, 50);
+  });
+}
+const pause = async () => { // from here on, the next click decides
+  await p.evaluate(() => { globalThis.driveOn = false; });
+  await p.keyboard.press("Escape");
+  await p.getByRole("heading", { name: "Paused" }).waitFor();
+};
 const click = (name, o = {}) => p.getByRole("button", { name, ...o }).first().click();
 const driving = () => p.waitForFunction(() => carGame.game.newest?.phase === "driving", null, { timeout: 40000 });
 try {
@@ -17,13 +36,13 @@ try {
   await p.evaluate(() => carGame.autopilot({ v: 8.2, lateral: 5 }));
   await click("Start race");
   await driving();
-  await p.waitForTimeout(6000);
+  await p.waitForFunction(() => carGame.game.newest.station_m > 30, null, { timeout: 40000 }); // walls on both sides until 41 m
   await p.evaluate(() => { const i = carGame.input, r = i.read; i.read = () => ({ steer: 1, throttle: 1, brake: 0, gear: "F" }); globalThis.back = () => { i.read = r; }; });
   await p.getByRole("heading", { name: "Hit a wall" }).waitFor({ timeout: 20000 });
   await click("Compare laps");
   await p.locator(".charts figure").first().waitFor();
   assert.equal(await p.locator(".charts figure").count(), 4);
-  await p.waitForTimeout(3500);
+  await p.waitForTimeout(1500);
   await shot("compare");
   const box = await p.locator(".charts svg").nth(1).boundingBox();
   await p.mouse.click(box.x + box.width * 0.13, box.y + 40);
@@ -50,7 +69,7 @@ try {
   const [file] = await Promise.all([p.waitForEvent("download"), p.getByRole("link", { name: "Export" }).first().click()]);
   assert.match(file.suggestedFilename(), /^Austin-forward-wall-.*\.zip$/);
   await click("Replay");
-  await p.waitForTimeout(1500);
+  await p.waitForFunction(() => carGame.viewer.t > 0.5);
   await p.keyboard.press("Space");
   const a = await p.evaluate(() => carGame.viewer.t);
   await p.waitForTimeout(300);
@@ -66,7 +85,7 @@ try {
   await click("Watch");
   await click("Watch the lap");
   await p.locator(".controls").waitFor({ timeout: 40000 });
-  await p.waitForTimeout(6000);
+  await p.waitForFunction(() => carGame.viewer.t > 4);
   await shot("watch");
   await click("Close");
   // a custom AI
@@ -84,24 +103,26 @@ try {
   const g = await p.evaluate(() => carGame.game.prepared.ghost_meta);
   assert.equal(g.driver.line, "L2");
   assert.equal(g.driver.v_cap, 9);
-  await p.keyboard.press("Escape");
-  await p.getByRole("heading", { name: "Paused" }).waitFor();
+  await pause();
   await click("Menu", { exact: true });
   await p.reload(); // choices survive
   await p.getByRole("button", { name: "Start race" }).waitFor();
   assert.equal(await p.getByLabel("Top speed").inputValue(), "9");
   // practice: laps go on
+  await p.evaluate(() => carGame.autopilot({ v: 7, lateral: 3.5 }));
   await click("Practice");
   await click("Start practice");
   await driving();
   await p.keyboard.press("KeyR");
   await p.waitForFunction(() => carGame.game.newest?.phase === "countdown");
   await driving();
-  await p.keyboard.press("Escape");
+  await pause();
+  const tick = await p.evaluate(() => carGame.game.newest.tick);
   await click("Drive on");
-  await p.waitForTimeout(1500);
-  assert.equal(await p.evaluate(() => carGame.game.newest.phase), "driving");
-  console.log("the whole loop works; problems:", problems.length ? problems : "none");
+  await p.evaluate(() => { globalThis.driveOn = true; });
+  await p.waitForFunction((k) => carGame.game.newest.phase === "driving" && carGame.game.newest.tick > k + 50, tick, { timeout: 10000 });
+  assert.deepEqual(problems, [], "errors in the page");
+  console.log("the whole loop works; problems: none", pauses ? `; ${pauses} pauses, because this computer is too slow` : "");
 } catch (e) {
   await shot("failed");
   console.log(problems, (await p.locator(".overlay").innerText().catch(() => "")).slice(0, 300));
