@@ -52,9 +52,10 @@ class Event:
     def key(self) -> str:
         return key(self.identity())
 
-    def record_class(self, handling: str) -> str:
-        """Laps with the same one may be ranked against each other. The opponent does not matter."""
-        return key(dict(event=self.key, handling=handling, controls=controls.VERSION))
+    def record_class(self, handling: str, assist: dict | None = None) -> str:
+        """Laps with the same one may be ranked against each other. The opponent does not matter. ``assist``: which driving help, if any."""
+        own = dict(event=self.key, handling=handling, controls=controls.VERSION)
+        return key(dict(own, assist=assist) if assist else own)
 
 
 @functools.lru_cache(maxsize=1)

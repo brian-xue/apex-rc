@@ -53,6 +53,13 @@ class Opponent(BaseModel):
     replay: str | None = Field(None, pattern="^[0-9a-f]{16}$")
 
 
+class Assist(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["off", "speed", "steering", "coach"] = "off"
+    pace: float = Field(0.6, ge=0.5, le=1.0)
+    guides: list[Literal["line", "speed", "steering", "cues", "sound"]] = Field(default_factory=lambda: ["line", "speed", "steering", "cues", "sound"], max_length=10)
+
+
 class Order(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: Literal["race", "practice", "personal", "watch"] = "race"
@@ -62,6 +69,7 @@ class Order(BaseModel):
     handling: Literal["simulation", "simcade"] = "simulation"
     power: float = Field(0.5, ge=0.3, le=0.9)  # share of the grip that a full pedal asks for
     device: str = Field("", max_length=120)  # what the player steers with, for the history
+    assist: Assist = Field(default_factory=Assist)
     opponent: Opponent | None = None
 
 
@@ -83,10 +91,12 @@ class Game:
         d["opponent"] = {k: v for k, v in (d["opponent"] or {}).items() if v is not None}
         if (z := d["opponent"].get("driver")) is not None and z.get("weights") is None:
             z.pop("weights")
+        if d["mode"] == "watch":  # nobody drives
+            d["assist"] = Assist().model_dump()
         if d["mode"] == "personal":
             best = self.store.best_of(d)
             if best is None:
-                raise HTTPException(409, "There is no valid lap of yours under these conditions yet. Race or practise first.")
+                raise HTTPException(409, "There is no valid lap of yours under these conditions yet. Race first.")
             d["opponent"] = {"replay": best["replay"]}
         elif d["mode"] != "practice" and not d["opponent"]:
             raise HTTPException(422, "Choose an opponent")

@@ -22,6 +22,7 @@ SCHEMA = (
          lap_time REAL, replay TEXT, meta TEXT NOT NULL);
        CREATE TABLE bests (record_class TEXT PRIMARY KEY, lap INTEGER NOT NULL REFERENCES laps(id));
        CREATE INDEX laps_by_class ON laps(record_class, valid, lap_time)""",
+    "ALTER TABLE laps ADD COLUMN assist TEXT NOT NULL DEFAULT 'off'",  # the kind of driving help; every lap before it was driven without
 )
 KEEP_FAILED = 30  # recordings of laps that did not count: only the newest stay, their history entries all do
 
@@ -57,11 +58,11 @@ class Store:
             old = self._best(meta["record_class"])
             e = meta["event"]
             row = self.db.execute(
-                "INSERT INTO laps (attempt, driven_at, mode, track, direction, grip, handling, record_class, outcome, valid, reason, lap_time, replay, meta)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO laps (attempt, driven_at, mode, track, direction, grip, handling, record_class, outcome, valid, reason, lap_time, replay, meta, assist)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (attempt, datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"), meta["mode"], e["track"], e["direction"], e["grip"],
                  meta["handling"], meta["record_class"], meta["outcome"], int(counts), meta["reason"], time if counts else meta["lap_time"], replay,
-                 json.dumps(about)))
+                 json.dumps(about), (meta.get("assist") or {}).get("mode", "off")))
             best = counts and meta["mode"] != "practice" and (old is None or time < old["lap_time"])
             if best:
                 self.db.execute("INSERT INTO bests VALUES (?, ?) ON CONFLICT(record_class) DO UPDATE SET lap = excluded.lap", (meta["record_class"], row.lastrowid))
@@ -99,7 +100,8 @@ class Store:
         """The newest record class with these settings: an older one was driven with other physics or another course."""
         with self.lock:
             r = self.db.execute("SELECT laps.record_class FROM bests JOIN laps ON laps.id = bests.lap WHERE track = ? AND direction = ? AND grip = ? AND handling = ?"
-                                " ORDER BY laps.id DESC LIMIT 1", (order["track"], order["direction"], order["grip"], order["handling"])).fetchone()
+                                " AND assist = ? ORDER BY laps.id DESC LIMIT 1",
+                                (order["track"], order["direction"], order["grip"], order["handling"], (order.get("assist") or {}).get("mode", "off"))).fetchone()
             return self._best(r["record_class"]) if r else None
 
     def history(self, limit: int) -> list[dict]:
@@ -108,8 +110,9 @@ class Store:
         out = []
         for r in rows:
             m = json.loads(r["meta"])
-            ghost = m.get("ghost_meta") or {}
+            ghost, help_ = m.get("ghost_meta") or {}, m.get("assist")
             out.append(dict({k: r[k] for k in ("attempt", "driven_at", "mode", "track", "direction", "grip", "handling", "record_class", "outcome", "reason", "lap_time", "replay")},
                             valid=bool(r["valid"]), best=bool(r["best"]), laps=len(m["laps"]), splits=m["splits"], course=m.get("course"), ghost=m.get("ghost"), ghost_label=ghost.get("label"),
-                            ghost_time=ghost.get("lap_time") if ghost.get("valid") else None))
+                            ghost_time=ghost.get("lap_time") if ghost.get("valid") else None,
+                            assist=dict(mode=help_["mode"], pace=help_["pace"]) if help_ else None))
         return out

@@ -146,6 +146,32 @@ def test_against_the_own_best(base, home, monkeypatch):
     here.close()
 
 
+def test_driving_help(base):
+    """Settings are checked, the line comes once, every state says who has what, and laps with help are kept apart."""
+    order = dict(track="Austin", handling="simcade", opponent=dict(level="normal"))
+    for bad in (dict(mode="magic"), dict(mode="speed", pace=0.3), dict(mode="speed", guides=["magic"]), dict(mode="speed", lines=1)):
+        assert status_of(base, "/v1/attempts", {"Content-Type": "application/json"}, json.dumps(dict(order, assist=bad)).encode()) == 422
+    without, seen = prepared(base, **order), []
+    assert without["assist"] is None and without["guide"] is None
+
+    def hold_left(s):
+        seen.append(s)
+        return dict(steer=1.0, throttle=1.0, brake=0, gear="F")
+
+    r = driven(base, dict(order, assist=dict(mode="speed", pace=0.5, guides=["line", "cues"])), drive=hold_left, timeout=40)
+    p, guide = r["prepared"], r["prepared"]["guide"]
+    assert p["assist"] == dict(mode="speed", pace=0.5, guides=["line", "cues"], line="L2", version="1", failed=None)
+    assert len(guide["points"]) == 2 * round(guide["length"] / guide["step"]) and p["record_class"] != without["record_class"]
+    assert all((s["assist"]["steering"], s["assist"]["pedals"]) == ("you", "ai") for s in seen if s["phase"] == "driving" and s["assist"]["state"] == "driving")
+    assert all(s["assist"]["zones"] and "ai_pedal" in s["assist"] for s in seen[:10])  # there is advice before the car moves
+    h = http(base, "/v1/results")["results"][0]
+    assert h["assist"] == dict(mode="speed", pace=0.5) and h["record_class"] == p["record_class"]
+    kept = http(base, f"/v1/assets/replays/{h['replay']}")["meta"]
+    assert kept["assist"] == p["assist"] and "guide" not in kept
+    watched = prepared(base, **order, mode="watch", assist=dict(mode="speed"))
+    assert watched["status"] == "ready" and watched["assist"] is None
+
+
 def ghosts_spec():
     from backend.race import levels
 
@@ -216,9 +242,9 @@ def test_retry_key_counts_once(base):
 
 
 # ---------------------------------------------------------------- records, without a server
-def lap(store, name, time, *, valid=True, ranked=True, cls="c1", mode="race"):
+def lap(store, name, time, *, valid=True, ranked=True, cls="c1", mode="race", assist=None):
     meta = dict(mode=mode, handling="simulation", record_class=cls, event=dict(track="Austin", direction="forward", grip=1.0, key="e"), outcome="finished", valid=valid,
-                reason=None if valid else "off_track", ranked=ranked, laps=[], lap_time=time, splits=[time / 2, time], complete=True, ghost=None, ghost_meta=None)
+                reason=None if valid else "off_track", ranked=ranked, laps=[], lap_time=time, splits=[time / 2, time], complete=True, ghost=None, ghost_meta=None, assist=assist)
     return store.add(name, meta, np.zeros((5, 14)))
 
 
@@ -241,6 +267,41 @@ def test_only_valid_ranked_laps_become_the_best(store):
     assert store.best("c1")["lap_time"] == 65.0
     store.remove(z["replay"])
     assert store.best("c1")["lap_time"] == 70.0
+
+
+def test_laps_with_help_never_touch_the_others(store):
+    order, help_ = dict(track="Austin", direction="forward", grip=1.0, handling="simulation"), dict(mode="speed", pace=0.6, guides=[], version="1")
+    assert store.best_of(dict(order, assist=dict(mode="speed"))) is None
+    assert lap(store, "own", 70.0)["best"]
+    assert store.best_of(dict(order, assist=dict(mode="speed"))) is None and store.best_of(order)["lap_time"] == 70.0
+    z = lap(store, "helped", 60.0, cls="c1-speed", assist=help_)
+    assert z["best"] and z["previous"] is None
+    assert store.best("c1")["lap_time"] == store.best_of(order)["lap_time"] == store.best_of(dict(order, assist=dict(mode="off")))["lap_time"] == 70.0
+    assert store.best_of(dict(order, assist=dict(mode="speed", pace=0.9)))["lap_time"] == 60.0
+    assert [h["assist"] for h in store.history(5)] == [dict(mode="speed", pace=0.6), None]
+
+
+def test_records_from_before_the_help_stay(tmp_path, monkeypatch):
+    """A database of the first version is brought up to date: every lap in it was driven without help, and the bests stay."""
+    import sqlite3
+
+    from backend.records.store import SCHEMA
+
+    monkeypatch.setenv("CAR_GAME_HOME", str(tmp_path))
+    db = sqlite3.connect(tmp_path / "records.sqlite")
+    db.executescript(f"{SCHEMA[0]}; PRAGMA user_version = 1;")
+    meta = dict(laps=[], splits=[1.0, 2.0], ghost_meta=None)
+    db.execute("INSERT INTO laps (attempt, driven_at, mode, track, direction, grip, handling, record_class, outcome, valid, reason, lap_time, replay, meta)"
+               " VALUES ('old', '2026-12-27T14:00:00+00:00', 'race', 'Austin', 'forward', 1.0, 'simcade', 'c1', 'finished', 1, NULL, 71.5, 'abc', ?)", (json.dumps(meta),))
+    db.execute("INSERT INTO bests VALUES ('c1', 1)")
+    db.commit()
+    db.close()
+    for _ in range(2):  # the second time there is nothing left to do
+        s = Store()
+        order = dict(track="Austin", direction="forward", grip=1.0, handling="simcade")
+        assert s.best("c1")["lap_time"] == s.best_of(order)["lap_time"] == 71.5 and s.best_of(dict(order, assist=dict(mode="coach"))) is None
+        assert [(h["attempt"], h["assist"], h["best"]) for h in s.history(5)] == [("old", None, True)]
+        s.close()
 
 
 def test_a_failed_save_keeps_the_best(store, monkeypatch, tmp_path):

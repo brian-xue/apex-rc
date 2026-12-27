@@ -64,24 +64,40 @@ class Race:
         self.attempt = Attempt(c, e, endless=self.mode == "practice")
         p = self.attempt.vehicle.params(1.0)
         self.controls = Controls(self.handling, p["a_max"], e.grip, p["lf"] + p["lr"], order["power"])
+        self.assistant = None
+        if (order.get("assist") or {}).get("mode", "off") != "off":
+            from ..assist.assistant import Assistant, Help
+
+            send(("status", self.id, "Preparing the driving help"))
+            self.assistant = Assistant.at(e, Help(**order["assist"]), self.controls)
+            self.assistant.reset(self.attempt)
         self.run_up = lines.run_up(e.track, e.direction, COUNTDOWN_S, DT, self.attempt.start.state[3])
         self.dt = DT
         self.input_profile = dict(device=order.get("device", ""), power=order["power"])
         self.phase = "ready"  # countdown, driving, suspended, ended
         self.ranked = True
         self.pending, self.held, self.ack, self.heard = [], None, 0, 0.0
+        self.dropped = False  # the help has failed while it held the wheel or the pedals
         self.work, self.late = deque(maxlen=60_000), deque(maxlen=60_000)  # [s] per tick, of the last ten minutes
 
     def described(self) -> dict:
-        s = self.attempt.start
+        s, help_ = self.attempt.start, self.assistant
         return dict(attempt=self.id, mode=self.mode, handling=self.handling, course=self.course.picture, ghost=self.ghost_id, ghost_meta=self.ghost, input=self.input_profile,
+                    assist=dict(help_.help.described(), failed=help_.failed) if help_ else None,
                     event=dict(track=self.event.track, direction=self.event.direction, grip=self.event.grip, key=self.event.key),
-                    record_class=self.event.record_class(self.handling), start=dict(x=s.state[0], y=s.state[1], yaw=s.state[4], v=s.state[3]))
+                    record_class=self.event.record_class(self.handling, help_ and help_.help.identity()),
+                    start=dict(x=s.state[0], y=s.state[1], yaw=s.state[4], v=s.state[3]))
+
+    def guide(self) -> dict | None:
+        """The line that the help follows, for the picture."""
+        return self.assistant.advisor.plan.points() if self.assistant else None
 
     # ------------------------------------------------------------------ messages
     def start(self, seconds: float):
         self.attempt.reset()
         self.controls.reset(self.attempt.start.state[2])
+        if self.assistant:
+            self.assistant.reset(self.attempt)
         self.k = -round(seconds / self.dt)  # tick of the countdown, then of the race
         self.go = perf_counter() + 0.02 - self.k * self.dt
         self.phase, self.ranked, self.pending, self.held, self.event_seq = "countdown", True, [], None, 0
@@ -167,13 +183,25 @@ class Race:
             self.pending = []
         else:
             now = self.held or Intent()
-        a.tick(*self.controls(now, *(float(a.vehicle.state[i]) for i in (3, 6, 5))))
+        if self.assistant:
+            self.with_help(now)
+        else:
+            a.tick(*self.controls(now, *(float(a.vehicle.state[i]) for i in (3, 6, 5))))
         self.k += 1
         self.publish(a.view())
         self.flush()
         if a.outcome is not None:
             self.phase = "ended"
             self.save()
+        elif self.dropped:
+            self.dropped = False
+            self.suspend("assist")  # the player gets a moment to take over
+
+    def with_help(self, now):
+        help_ = self.assistant
+        held, worked = "ai" in (help_.steering, help_.pedals), not help_.failed
+        self.attempt.tick(*help_.drive(now, self.attempt))
+        self.dropped = held and worked and bool(help_.failed)
 
     def save(self):
         about, recording = self.attempt.kept()
@@ -195,6 +223,8 @@ class Race:
 
     def publish(self, view: dict):
         g = self.gap() if self.k >= 0 else None
+        if self.assistant:
+            view["assist"] = self.assistant.view()
         self.send(("state", json.dumps(dict(v=1, type="state", attempt=self.id, phase=self.phase, tick=self.k, ack=self.ack, event_seq=self.event_seq,
                                             gap=None if g is None else round(g, 4), **view), separators=(",", ":"))))
 
@@ -238,7 +268,7 @@ def main(pipe):
                         race = Race(m[1], pipe.send)
                         gc.collect()
                         gc.freeze()  # the course and the libraries stay: keep the collector short during the race
-                        pipe.send(("prepared", race.described()))
+                        pipe.send(("prepared", dict(race.described(), guide=race.guide())))
                     except Exception as e:  # noqa: BLE001 - whatever is wrong with an order, the player gets to read it
                         traceback.print_exc()
                         pipe.send(("failed", m[1]["attempt"], str(e) or type(e).__name__))
