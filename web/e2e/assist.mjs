@@ -48,6 +48,42 @@ try {
   await until(() => carGame.game.newest.v_mps > 2); // the AI drives on by itself
   await menu();
 
+  // into reverse and out of it with real keys, one of them changed: every step is said when it is due, and whose the pedals are
+  await now(() => { carGame.settings.input.keys.reverse = ["KeyQ"]; });
+  const says = (text) => until((t) => document.querySelector(".cue:not([hidden])")?.textContent.includes(t), text);
+  await click("Start race");
+  await driving();
+  await p.keyboard.press("KeyQ"); // much too fast for it
+  await says("Still rolling forwardsHold S until the car stands, or press Q");
+  await p.keyboard.down("KeyS");
+  await says("Reverse gearHold W to back up");
+  assert.deepEqual(await owners(), ["you", "you"]);
+  await shot("help-reverse");
+  await p.keyboard.up("KeyS");
+  await p.keyboard.down("KeyW");
+  await says("Backing upEnough room? Hold S, press Q, then the AI drives on");
+  await shot("help-backing");
+  await p.keyboard.up("KeyW");
+  await p.keyboard.down("KeyS");
+  await says("Reverse gear");
+  await p.keyboard.press("KeyQ");
+  await p.keyboard.up("KeyS");
+  await says("The AI has the pedals");
+  assert.deepEqual(await owners(), ["you", "ai"]);
+  await p.keyboard.down("KeyA"); // across the road, towards the wall
+  await says("Wall aheadThe pedals are yours. Press Q, then hold W to back up");
+  assert.deepEqual(await owners(), ["you", "you"]);
+  await shot("help-wall");
+  await p.keyboard.up("KeyA");
+  assert.equal(await now(() => carGame.game.newest.phase), "driving");
+  await p.keyboard.press("KeyR"); // a retry in the middle of it: the AI has the pedals, forwards
+  await p.waitForFunction(() => carGame.game.newest?.phase === "driving" && carGame.game.newest.attempt.endsWith(".1"), null, { timeout: 20000 });
+  assert.deepEqual(await owners(), ["you", "ai"]);
+  assert.equal(await now(() => carGame.game.newest.assist.gear), "F");
+  await menu();
+  assert.match(await p.locator(".keys").innerText(), /Q\s+reverse gear/);
+  await now(() => { carGame.settings.input.keys.reverse = ["KeyX"]; });
+
   // Auto Steering: without a hand on the wheel, and with a key held that no longer steers
   await mode("Auto Steering");
   await click("Practice");

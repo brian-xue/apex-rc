@@ -56,11 +56,11 @@ small { font-weight: 400; color: var(--soft); }
 .rail .stop { right: 50%; background: #ff5a45; } .rail .gas { left: 50%; background: var(--green); }
 .hand.new .who { animation: taken .8s ease-out; } @keyframes taken { from, 40% { scale: 1.45; } }
 .aim { align-self: center; text-align: left; font-size: 1.7rem; font-weight: 700; line-height: 1; margin-right: .5rem; white-space: nowrap; } .aim::before { content: "aim for"; display: block; font-size: .9rem; font-weight: 400; color: var(--soft); } .aim.slower { color: #ff8472; } .aim.right { color: var(--green); }
-.top .cue { position: absolute; top: 18px; left: calc(50% + 6.5rem); display: flex; align-items: center; gap: .6rem; min-width: 12rem; padding: .4rem .9rem .55rem .7rem; overflow: hidden; } .cue strong { display: block; font-size: 1.5rem; line-height: 1.05; } .cue span { color: var(--soft); } .cue span:empty { display: none; }
+.top .cue { position: absolute; top: 18px; left: calc(50% + 6.5rem); display: flex; align-items: center; gap: .6rem; min-width: 12rem; max-width: calc(50vw - 17rem); padding: .4rem .9rem .55rem .7rem; overflow: hidden; } .cue strong { display: block; font-size: 1.5rem; line-height: 1.05; } .cue span { color: var(--soft); } .cue span:empty { display: none; }
 .top .cue.brake { background: #e23a26; } .cue.brake span { color: #fff; } .top .cue.warn { background: var(--amber); color: #241b00; } .cue.warn span { color: #4a3800; }
 .arrow { flex: none; width: 2rem; height: 2rem; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M19 21v-7a5 5 0 0 0-5-5H8' fill='none' stroke='%23000' stroke-width='3.4'/%3E%3Cpath d='M10 2.5v13L2.5 9z'/%3E%3C/svg%3E") center / contain no-repeat; } .arrow.right { scale: -1 1; } .arrow:not(.left, .right) { display: none; }
 .cue .way { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--paper); } .cue:not(.corner) .way { display: none; }
-@media (max-width: 1000px) { .hand { grid-template-columns: 2.6rem 1.7rem 8rem 1.7rem; } .hand .what { display: none; } .top .cue { top: 128px; left: 50%; translate: -50%; } .invalid { top: 206px; } .flash { top: 246px; } }
+@media (max-width: 1000px) { .hand { grid-template-columns: 2.6rem 1.7rem 8rem 1.7rem; } .hand .what { display: none; } .top .cue { top: 128px; left: 50%; translate: -50%; max-width: 92vw; } .invalid { top: 206px; } .flash { top: 246px; } }
 
 /* panels */
 .overlay { display: grid; place-items: center; pointer-events: none; padding: 20px; }

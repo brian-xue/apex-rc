@@ -22,7 +22,7 @@ export interface Advice {
 }
 /** Who has what now, and the advice. After a failure of the help there is none. */
 export interface AssistView extends Partial<Advice> {
-  steering: Hands; pedals: Hands; ai_pedal?: number; state: "driving" | "off" | "spin" | "lost" | "blocked" | "backwards" | "failed";
+  steering: Hands; pedals: Hands; gear: "F" | "R"; ai_pedal?: number; state: "driving" | "off" | "spin" | "lost" | "blocked" | "backwards" | "failed";
 }
 export interface Guideline { points: number[]; step: number; length: number }
 export type Outcome = "finished" | "wall" | "fault" | "gave_up";
@@ -32,7 +32,7 @@ export interface EventMessage {
   lap?: number; wait?: number;
 }
 export interface SavedMessage {
-  v: 1; type: "saved"; attempt: string; saved: boolean; error?: string; replay?: string; best?: boolean; previous?: number | null;
+  v: 1; type: "saved"; attempt: string; saved: boolean; error?: string; replay?: string; best?: boolean; previous?: number | null; record?: Best | null; // the new personal best
 }
 export interface RestartedMessage { v: 1; type: "restarted"; attempt: string; key: string }
 export type Message = StateMessage | EventMessage | SavedMessage | RestartedMessage | { v: 1; type: "pong"; t: number };

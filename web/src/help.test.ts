@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BrakeBeep, CueBoard, GUIDES, HELP, KeyHint, SpeedHint, cue, helpLabel } from "./help.ts";
+import { BrakeBeep, CueBoard, GUIDES, HELP, Handover, KeyHint, SpeedHint, cue, helpLabel, type Driver } from "./help.ts";
+import { DEFAULT_INPUT, DEFAULT_KEYS, STANDARD_PAD, controlNames } from "./input.ts";
 import type { AssistView } from "./types.ts";
 
-const view = (o: Partial<AssistView> = {}): AssistView => ({ state: "driving", steering: "you", pedals: "you", s: 0, speed: 6, steer: 0, pedal: 0, action: "hold", brake_in: null, zones: [], corner: null, ...o });
-const keys = { reverse: "X" }, corner = { distance: 5, side: "left" as const, kind: "tight", speed: 3 };
+const view = (o: Partial<AssistView> = {}): AssistView => ({ state: "driving", steering: "you", pedals: "you", gear: "F", s: 0, speed: 6, steer: 0, pedal: 0, action: "hold", brake_in: null, zones: [], corner: null, ...o });
+const keys: Driver = { mode: "coach", gear: "F", names: controlNames(DEFAULT_INPUT, null) }, corner = { distance: 5, side: "left" as const, kind: "tight", speed: 3 };
 
 test("a steering key lights up for a clear difference and stays until it is nearly gone", () => {
   const k = new KeyHint();
@@ -58,8 +59,47 @@ test("the most urgent thing is said, and only one", () => {
   assert.equal(cue(view({ corner, brake_in: 0.5 }), 5, keys)!.text, "Brake");
   assert.equal(cue(view({ corner, brake_in: 0.5, pedals: "ai" }), 5, keys)!.kind, "corner"); // the AI brakes: nothing to do
   assert.equal(cue(view({ corner, brake_in: 0.5, state: "spin" }), 5, keys)!.text, "Spin");
-  assert.match(cue(view({ state: "blocked" }), 0, keys)!.detail, /X/);
-  assert.equal(cue({ steering: "you", pedals: "you", state: "failed" }, 5, keys)!.detail, "You have all the controls");
+  assert.equal(cue({ steering: "you", pedals: "you", gear: "F", state: "failed" }, 5, keys)!.detail, "You have all the controls");
+});
+const says = (a: Partial<AssistView>, v: number, d: Partial<Driver> = {}) => { const c = cue(view(a), v, { ...keys, ...d }); return c && `${c.text}: ${c.detail}`; };
+test("every step of backing up is said when it is due, with the throttle", () => {
+  assert.equal(says({ state: "blocked" }, 2), "Wall ahead: Steer away from it");
+  assert.equal(says({ state: "blocked" }, 0), "Wall ahead: Press X, then hold W to back up");
+  assert.equal(says({ state: "blocked", gear: "R" }, 0, { gear: "R" }), "Reverse gear: Hold W to back up");
+  assert.equal(says({ state: "backwards", gear: "R" }, 1, { gear: "R" }), "Backing up: Enough room? Hold S, press X, then hold W");
+  assert.equal(says({ state: "backwards", gear: "R" }, 1, { gear: "F" }), "Still rolling back: Hold S until the car stands, then hold W"); // the key alone does not stop it
+  assert.equal(says({}, 0, { gear: "F" }), null);
+  // asked for at speed, the gear waits
+  assert.equal(says({}, 4, { gear: "R" }), "Still rolling forwards: Hold S until the car stands, or press X to go on forwards");
+  assert.equal(says({ gear: "R" }, 0, { gear: "R" }), "Reverse gear: Hold W to back up, or press X for forwards");
+  assert.equal(says({ state: "spin" }, 4, { gear: "R" }), "Spin: Hold S until the car stands");
+  assert.equal(says({ state: "failed", gear: "R" }, 0, { gear: "R" }), "Reverse gear: Hold W to back up, or press X for forwards");
+});
+test("with Auto Speed, it is said whose the pedals are", () => {
+  const mode = "speed" as const, ai = "ai" as const;
+  assert.equal(says({ state: "blocked", pedals: ai }, 0.3, { mode }), "Wall ahead: The AI stops");
+  assert.equal(says({ state: "blocked" }, 0, { mode }), "Wall ahead: The pedals are yours. Press X, then hold W to back up");
+  assert.equal(says({ state: "lost" }, 0, { mode }), "Wrong way round: The pedals are yours. Hold W and steer to turn round");
+  assert.equal(says({ state: "backwards", gear: "R" }, 1, { mode, gear: "R" }), "Backing up: Enough room? Hold S, press X, then the AI drives on");
+  assert.equal(says({ state: "backwards", gear: "R" }, 1, { mode }), "Still rolling back: Hold S until the car stands, then the AI drives on");
+  assert.equal(says({ state: "backwards", pedals: ai }, 1, { mode }), "Rolling back: The AI brakes");
+  const h = new Handover();
+  assert.equal(h.next(0, mode, ai), null); // from the start: nothing has changed hands
+  assert.equal(h.next(1000, mode, "you"), null);
+  assert.equal(h.next(2000, mode, ai)!.text, "The AI has the pedals");
+  assert.ok(h.next(3900, mode, ai));
+  assert.equal(h.next(4100, mode, ai), null);
+});
+test("the instructions name the player's own controls", () => {
+  const pad = (id: string, mapping: GamepadMappingType = "standard") => ({ id, mapping });
+  const names = (o: object, p: ReturnType<typeof pad> | null = null) => Object.values(controlNames({ ...DEFAULT_INPUT, ...o }, p)).join(", ");
+  assert.equal(names({ keys: { ...DEFAULT_KEYS, reverse: ["KeyQ"], throttle: ["ArrowUp"], brake: ["Space"] } }), "Q, ↑, Space");
+  assert.equal(names({ device: "mouse" }), "X, the left mouse button, the right mouse button");
+  assert.equal(names({}, pad("Xbox Wireless Controller")), "B, RT, LT");
+  assert.equal(names({}, pad("DualSense (STANDARD GAMEPAD Vendor: 054c)")), "Circle, R2, L2");
+  const radio = { ...STANDARD_PAD, throttle: { index: 1, from: 0, to: 1 }, brake: { index: 1, from: 0, to: -1 } };
+  assert.equal(names({ pads: { radio: { ...radio, reverse: 4 } } }, pad("radio", "")), "button 5, the throttle, the brake");
+  assert.equal(names({ pads: { radio: { ...radio, reverse: -1 } } }, pad("radio", "")), "X on the keyboard, the throttle, the brake"); // it has no button for it
 });
 test("a cue stays long enough to be read, but braking does not wait", () => {
   const b = new CueBoard(), c = cue(view({ corner }), 5, keys)!;

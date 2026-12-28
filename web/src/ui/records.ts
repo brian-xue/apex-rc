@@ -11,15 +11,15 @@ export interface RecordActions { back(): void; watch(r: Result): void }
 
 export class Records {
   readonly el = h("main.records");
-  private all: Result[] = []; private track = ""; private bests = false; private act: RecordActions; private asked = "";
+  private all: Result[] = []; private best: Result[] = []; private track = ""; private bests = false; private act: RecordActions; private asked = "";
   constructor(act: RecordActions) { this.act = act; }
   async open() {
     this.asked = "";
     this.draw("Loading");
-    try { this.all = await net.results(); this.draw(); } catch (e) { this.draw((e as Error).message); }
+    try { [this.all, this.best] = await Promise.all([net.results(), net.bests()]); this.draw(); } catch (e) { this.draw((e as Error).message); }
   }
   private draw(text = "") {
-    const tracks = [...new Set(this.all.map((r) => r.track))].sort(), rows = this.all.filter((r) => (!this.track || r.track === this.track) && (!this.bests || r.best));
+    const tracks = [...new Set([...this.all, ...this.best].map((r) => r.track))].sort(), rows = (this.bests ? this.best : this.all).filter((r) => !this.track || r.track === this.track);
     this.el.replaceChildren(
       h("header", h("h1", "Records"), h("nav", h("button.primary", { onclick: () => this.act.back(), autofocus: true }, "Back"))),
       h("div.filters", h("label", h("span", "Track"), h("select", { onchange: (e: Event) => { this.track = (e.target as HTMLSelectElement).value; this.draw(); } }, h("option", { value: "" }, "All tracks"), ...tracks.map((t) => h("option", { value: t, selected: t === this.track }, trackName(t))))),

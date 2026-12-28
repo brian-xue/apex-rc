@@ -46,8 +46,9 @@ class Help:
         object.__setattr__(self, "guides", tuple(g for g in GUIDES if g in self.guides))
 
     def identity(self) -> dict:
-        """What separates the records: the kind of help, not its settings."""
-        return dict(mode=self.mode, version=advisor.VERSION)
+        """What separates the records: the kind of help, and with Auto Speed the pace, because there the AI drives it. Other settings do not count."""
+        kind = dict(mode=self.mode, version=advisor.VERSION)
+        return dict(kind, pace=self.pace) if self.mode == SPEED else kind
 
     def described(self) -> dict:
         """What a recording keeps. ``None`` stands for no help at all."""
@@ -143,8 +144,8 @@ class Assistant:
                     corner=None if c is None else dict(distance=round(z.corner_in, 1), side="left" if c.left else "right", kind=c.kind, speed=round(c.speed, 1)))
 
     def view(self) -> dict:
-        """Who has what, the advice, and with ``ai_pedal`` what the AI does with the pedals."""
-        out = dict(self.shown, steering=self.steering, pedals=self.pedals)
+        """Who has what, the gear that is in, the advice, and with ``ai_pedal`` what the AI does with the pedals."""
+        out = dict(self.shown, steering=self.steering, pedals=self.pedals, gear="R" if self.controls.reverse else "F")
         if self.pedals == AI:
             out["ai_pedal"] = self._part(self.accel)
         return dict(out, state="failed") if self.failed else out

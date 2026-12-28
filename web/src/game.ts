@@ -114,10 +114,7 @@ export class Game {
       this.on.onRunning();
     } else if (m.type === "saved") {
       if (this.ending && m.attempt === this.attempt) { this.ending.saved = m; this.on.onSaved(this.ending); }
-      if (m.best && this.prepared) this.prepared.best = null; // asked again below, with its splits
-      if (m.saved && m.best && m.replay && this.ending?.event.time != null && this.prepared) {
-        this.prepared.best = { lap_time: this.ending.event.time, replay: m.replay, splits: this.ending.event.splits ?? [], driven_at: "" };
-      }
+      if (m.record && this.prepared && m.attempt.split(".")[0] === this.prepared.attempt) this.prepared.best = m.record; // also when the next attempt has begun
     } else if (m.type === "event" && (m.attempt === this.attempt || m.event === "died")) this.event(m);
   }
   private event(e: EventMessage) {
@@ -180,7 +177,7 @@ export class Game {
       car, ghost: over > 1 ? null : ghost, reverse: this.intent.gear === "R", lap: mode === "practice" ? newest?.lap ?? 1 : null,
       note: target ? `${mode === "personal" ? "Your best" : target.label} ${target.valid ? lapTime(target.lap_time) : "did not finish"}` : "",
       with: helpLabel(help),
-      help: view && car && !this.ending ? { view, car, intent: this.intent, guides: help!.guides, keys: this.settings.input.keys, digital: { steering: this.input.source === "keyboard", pedals: this.input.source === "keyboard" || this.input.source === "mouse" }, live: driving } : null,
+      help: view && car && !this.ending ? { view, car, intent: this.intent, mode: help!.mode, guides: help!.guides, keys: this.settings.input.keys, names: this.input.names(), digital: { steering: this.input.source === "keyboard", pedals: this.input.source === "keyboard" || this.input.source === "mouse" }, live: driving } : null,
     });
     this.countdown(tick, newest?.wrong_way ?? false, driving);
     this.on.onSound(car, driving, view?.pedals === "ai" ? { ...this.intent, throttle: Math.max(0, view.ai_pedal ?? 0) } : this.intent);

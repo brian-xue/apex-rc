@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import numpy as np
@@ -172,6 +173,70 @@ def test_driving_help(base):
     assert watched["status"] == "ready" and watched["assist"] is None
 
 
+def test_the_best_is_found_behind_hundreds_of_later_laps(base, home, monkeypatch):
+    """The service answers from the database, for exactly the conditions asked about, and the race against it can start."""
+    monkeypatch.setenv("CAR_GAME_HOME", str(home))
+    track = dict(track="Spielberg", handling="simcade")
+    ask = lambda **more: http(base, "/v1/best?" + urllib.parse.urlencode(dict(track, **more)))["best"]  # noqa: E731
+    assert ask() is None
+    s, table = prepared(base, **track, mode="practice"), np.zeros((5, 14))
+    slow, fast = (prepared(base, **track, mode="practice", assist=dict(mode="speed", pace=p)) for p in (0.5, 0.9))
+    assert len({s["record_class"], slow["record_class"], fast["record_class"]}) == 3
+    here = Store()
+
+    def add(name, p, time_, cls=None):
+        meta = {**p, "record_class": cls or p["record_class"]}
+        return here.add(name, dict(meta, mode="race", outcome="finished", valid=True, reason=None, ranked=True, laps=[], lap_time=time_, splits=[time_], complete=True, ghost=None, ghost_meta=None), table)
+
+    mine, at_50, at_90 = add("m", s, 50.0), add("m50", slow, 70.0), add("m90", fast, 55.0)
+    add("m-old", s, 40.0, "older physics")  # newer in time, but not comparable
+    for k in range(210):
+        add(f"n{k}", s, 51.0 + k)
+    assert mine["replay"] not in {r["replay"] for r in http(base, "/v1/results")["results"]}
+    assert ask()["replay"] == mine["replay"] and ask()["lap_time"] == 50.0
+    assert ask(assist="speed", pace=0.5)["replay"] == at_50["replay"] and ask(assist="speed", pace=0.9)["replay"] == at_90["replay"]
+    for other in (dict(assist="speed", pace=0.6), dict(assist="coach"), dict(assist="steering"), dict(direction="reverse"), dict(grip=0.8), dict(handling="simulation"), dict(track="Austin", grip=0.6)):
+        assert ask(**other) is None, other
+    assert {r["replay"] for r in http(base, "/v1/results?bests=true")["results"]} >= {mine["replay"], at_50["replay"], at_90["replay"]}
+    assert prepared(base, **track, mode="personal")["ghost"] == mine["replay"]
+    assert prepared(base, **track, mode="personal", assist=dict(mode="speed", pace=0.9))["ghost"] == at_90["replay"]
+    for bad in ("track=Austin&assist=magic", "track=Austin&pace=7", "direction=forward"):
+        assert status_of(base, f"/v1/best?{bad}") == 422
+    assert ask(track="Nowhere") is None
+    here.close()
+
+
+def test_a_question_about_records_does_not_disturb_a_race(base, home, monkeypatch):
+    """Another page asks for a best on a track that has to be loaded first. That takes a second, so it waits until nobody drives."""
+    monkeypatch.setenv("CAR_GAME_HOME", str(home))
+    here = Store()
+    lap(here, "z", 60.0, cls="unknown", track="Zandvoort")
+
+    async def go():
+        s = await asyncio.to_thread(lambda: prepared(base, track="Austin", mode="practice"))
+        async with websockets.connect(base.replace("http", "ws") + "/v1/live", origin=base) as ws:
+            await ws.send(json.dumps(dict(type="restart", key="k")))
+            asked, ticks, at = None, [], None
+            async with asyncio.timeout(15):
+                async for text in ws:
+                    m = json.loads(text)
+                    if m["type"] == "event" and m["event"] == "suspended":
+                        return s, ticks, m, asked, await asked
+                    if m["type"] == "state" and m["phase"] in ("countdown", "driving"):
+                        at = m["attempt"]
+                        ticks.append(m["tick"])
+                        if len(ticks) == 5:
+                            asked = asyncio.create_task(asyncio.to_thread(http, base, "/v1/best?track=Zandvoort"))
+                        if m["tick"] < 60:
+                            await ws.send(json.dumps(dict(type="input", attempt=at, seq=len(ticks), steer=0, throttle=0, brake=0, gear="F")))
+
+    _, ticks, end, _, answer = asyncio.run(go())
+    assert answer == dict(best=None)  # there is a lap, but of another version
+    if not SHARED:
+        assert end["reason"] == "no_input" and ticks[-1] > 60
+    here.close()
+
+
 def ghosts_spec():
     from backend.race import levels
 
@@ -242,8 +307,8 @@ def test_retry_key_counts_once(base):
 
 
 # ---------------------------------------------------------------- records, without a server
-def lap(store, name, time, *, valid=True, ranked=True, cls="c1", mode="race", assist=None):
-    meta = dict(mode=mode, handling="simulation", record_class=cls, event=dict(track="Austin", direction="forward", grip=1.0, key="e"), outcome="finished", valid=valid,
+def lap(store, name, time, *, valid=True, ranked=True, cls="c1", mode="race", assist=None, track="Austin"):
+    meta = dict(mode=mode, handling="simulation", record_class=cls, event=dict(track=track, direction="forward", grip=1.0, key="e"), outcome="finished", valid=valid,
                 reason=None if valid else "off_track", ranked=ranked, laps=[], lap_time=time, splits=[time / 2, time], complete=True, ghost=None, ghost_meta=None, assist=assist)
     return store.add(name, meta, np.zeros((5, 14)))
 
@@ -269,39 +334,112 @@ def test_only_valid_ranked_laps_become_the_best(store):
     assert store.best("c1")["lap_time"] == 70.0
 
 
+WHERE = ("Austin", "forward", 1.0, "simulation")
+
+
 def test_laps_with_help_never_touch_the_others(store):
-    order, help_ = dict(track="Austin", direction="forward", grip=1.0, handling="simulation"), dict(mode="speed", pace=0.6, guides=[], version="1")
-    assert store.best_of(dict(order, assist=dict(mode="speed"))) is None
+    help_ = dict(mode="speed", pace=0.6, guides=[], version="1")
+    assert not store.any_best(*WHERE, "off")
     assert lap(store, "own", 70.0)["best"]
-    assert store.best_of(dict(order, assist=dict(mode="speed"))) is None and store.best_of(order)["lap_time"] == 70.0
+    assert store.any_best(*WHERE, "off") and not store.any_best(*WHERE, "speed") and not store.any_best(*WHERE[:3], "simcade", "off")
     z = lap(store, "helped", 60.0, cls="c1-speed", assist=help_)
-    assert z["best"] and z["previous"] is None
-    assert store.best("c1")["lap_time"] == store.best_of(order)["lap_time"] == store.best_of(dict(order, assist=dict(mode="off")))["lap_time"] == 70.0
-    assert store.best_of(dict(order, assist=dict(mode="speed", pace=0.9)))["lap_time"] == 60.0
+    assert z["best"] and z["previous"] is None and z["record"]["lap_time"] == 60.0 and z["record"]["splits"] == [30.0, 60.0]
+    assert store.best("c1")["lap_time"] == 70.0 and store.best("c1-speed")["lap_time"] == 60.0
     assert [h["assist"] for h in store.history(5)] == [dict(mode="speed", pace=0.6), None]
 
 
-def test_records_from_before_the_help_stay(tmp_path, monkeypatch):
-    """A database of the first version is brought up to date: every lap in it was driven without help, and the bests stay."""
+def test_a_best_outlives_any_number_of_later_laps(store):
+    mine = lap(store, "mine", 60.0)
+    other = lap(store, "other", 80.0, cls="c2")
+    for k in range(230):
+        assert not lap(store, f"later{k}", 61.0 + k, valid=k % 3 > 0)["best"]
+    assert mine["replay"] not in {h["replay"] for h in store.history(200)}  # what the menu used to look at
+    assert store.best("c1")["replay"] == mine["replay"] and store.any_best(*WHERE, "off")
+    assert [(h["replay"], h["best"]) for h in store.bests()] == [(other["replay"], True), (mine["replay"], True)]
+    from backend.paths import asset
+
+    assert asset("replays", mine["replay"]).is_file()  # and so does its recording
+    assert store.db.execute("SELECT COUNT(*) FROM laps").fetchone()[0] == 232
+
+
+def old_database(path, version, laps):
+    """As an earlier version of the game left it. ``laps``: (class, time, assist or None, mode, valid)"""
     import sqlite3
 
     from backend.records.store import SCHEMA
 
-    monkeypatch.setenv("CAR_GAME_HOME", str(tmp_path))
-    db = sqlite3.connect(tmp_path / "records.sqlite")
-    db.executescript(f"{SCHEMA[0]}; PRAGMA user_version = 1;")
-    meta = dict(laps=[], splits=[1.0, 2.0], ghost_meta=None)
-    db.execute("INSERT INTO laps (attempt, driven_at, mode, track, direction, grip, handling, record_class, outcome, valid, reason, lap_time, replay, meta)"
-               " VALUES ('old', '2026-12-27T14:00:00+00:00', 'race', 'Austin', 'forward', 1.0, 'simcade', 'c1', 'finished', 1, NULL, 71.5, 'abc', ?)", (json.dumps(meta),))
-    db.execute("INSERT INTO bests VALUES ('c1', 1)")
+    db = sqlite3.connect(path / "records.sqlite")
+    for step in SCHEMA[:version]:
+        db.executescript(step)
+    db.execute(f"PRAGMA user_version = {version}")
+    for k, (cls, time_, assist, mode, valid) in enumerate(laps, 1):
+        meta = dict(laps=[], splits=[1.0, 2.0], ghost_meta=None, **(dict(assist=assist) if version > 1 else {}))
+        db.execute("INSERT INTO laps (attempt, driven_at, mode, track, direction, grip, handling, record_class, outcome, valid, reason, lap_time, replay, meta)"
+                   " VALUES (?, '2026-12-27T14:00:00+00:00', ?, 'Austin', 'forward', 1.0, 'simulation', ?, 'finished', ?, NULL, ?, ?, ?)", (f"a{k}", mode, cls, valid, time_, f"r{k}", json.dumps(meta)))
+        if assist:
+            db.execute("UPDATE laps SET assist = ? WHERE id = ?", (assist["mode"], k))
+    db.execute("INSERT INTO bests SELECT record_class, id FROM (SELECT * FROM laps WHERE valid AND mode != 'practice' ORDER BY lap_time DESC) WHERE true"
+               " ON CONFLICT(record_class) DO UPDATE SET lap = excluded.lap")
     db.commit()
+    before = db.execute("SELECT id, attempt, record_class, lap_time, valid, replay, meta FROM laps").fetchall()
     db.close()
+    return before
+
+
+def test_records_from_before_the_help_stay(tmp_path, monkeypatch):
+    """A database of the first version is brought up to date: every lap in it was driven without help, and the bests stay."""
+    monkeypatch.setenv("CAR_GAME_HOME", str(tmp_path))
+    before = old_database(tmp_path, 1, [("c1", 71.5, None, "race", 1), ("c1", 75.0, None, "race", 1)])
     for _ in range(2):  # the second time there is nothing left to do
         s = Store()
-        order = dict(track="Austin", direction="forward", grip=1.0, handling="simcade")
-        assert s.best("c1")["lap_time"] == s.best_of(order)["lap_time"] == 71.5 and s.best_of(dict(order, assist=dict(mode="coach"))) is None
-        assert [(h["attempt"], h["assist"], h["best"]) for h in s.history(5)] == [("old", None, True)]
+        assert s.best("c1")["lap_time"] == 71.5 and s.any_best(*WHERE, "off") and not s.any_best(*WHERE, "coach")
+        assert [(h["attempt"], h["assist"], h["best"]) for h in s.history(5)] == [("a2", None, False), ("a1", None, True)]
+        assert [tuple(r) for r in s.db.execute("SELECT id, attempt, record_class, lap_time, valid, replay, meta FROM laps")] == before
         s.close()
+
+
+def test_auto_speed_laps_are_sorted_by_their_pace(tmp_path, monkeypatch):
+    """Before, a lap at 50 % competed with one at 100 %. All laps and recordings stay, and only the classes of Auto Speed change."""
+    from backend.assist.assistant import Help
+    from backend.race.event import Event, at_pace, key
+    from backend.simulation import controls
+
+    monkeypatch.setenv("CAR_GAME_HOME", str(tmp_path))
+    e = Event("Austin")
+    then = key(dict(event=e.key, handling="simulation", controls=controls.VERSION, assist=dict(mode="speed", version="1")))  # as it was worked out before
+    speed = lambda p: dict(mode="speed", pace=p, guides=[], version="1")  # noqa: E731
+    before = old_database(tmp_path, 2, [
+        ("c-off", 70.0, None, "race", 1), ("c-coach", 72.0, dict(mode="coach", pace=0.9), "race", 1), ("c-steering", 73.0, dict(mode="steering", pace=0.5), "race", 1),
+        (then, 90.0, speed(0.5), "race", 1), (then, 88.0, speed(0.5), "race", 1), (then, 60.0, speed(1.0), "race", 1), (then, 59.0, speed(1.0), "race", 0),
+        (then, 80.0, speed(0.6), "practice", 1), ("older physics", 50.0, speed(0.5), "race", 1)])
+    for _ in range(2):
+        s = Store()
+        assert {c: s.best(c)["lap_time"] for c in ("c-off", "c-coach", "c-steering")} == {"c-off": 70.0, "c-coach": 72.0, "c-steering": 73.0}
+        now = {p: e.record_class("simulation", Help("speed", p).identity()) for p in (0.5, 0.6, 1.0)}
+        assert s.best(now[0.5])["lap_time"] == 88.0 and s.best(now[1.0])["lap_time"] == 60.0  # a lap driven today meets the old ones
+        assert s.best(now[0.6]) is None and s.best(then) is None  # practice is no record
+        assert s.best(at_pace("older physics", 0.5))["lap_time"] == 50.0  # still apart from today's
+        after = [tuple(r) for r in s.db.execute("SELECT id, attempt, record_class, lap_time, valid, replay, meta FROM laps")]
+        assert [(*r[:2], *r[3:]) for r in after] == [(*r[:2], *r[3:]) for r in before]
+        assert [r[2] for r in after[:3]] == [r[2] for r in before[:3]] and len(s.bests()) == 6
+        s.close()
+
+
+def test_a_migration_that_breaks_changes_nothing(tmp_path, monkeypatch):
+    from backend.records import store as module
+
+    monkeypatch.setenv("CAR_GAME_HOME", str(tmp_path))
+    before = old_database(tmp_path, 2, [("c", 60.0, dict(mode="speed", pace=0.5), "race", 1)])
+    monkeypatch.setattr(module, "choose_best", lambda *_: (_ for _ in ()).throw(RuntimeError("power cut")))
+    with pytest.raises(RuntimeError):
+        Store()
+    monkeypatch.undo()
+    import sqlite3
+
+    db = sqlite3.connect(tmp_path / "records.sqlite")
+    assert db.execute("SELECT id, attempt, record_class, lap_time, valid, replay, meta FROM laps").fetchall() == before
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 2 and db.execute("SELECT * FROM bests").fetchall() == [("c", 1)]
+    db.close()
 
 
 def test_a_failed_save_keeps_the_best(store, monkeypatch, tmp_path):

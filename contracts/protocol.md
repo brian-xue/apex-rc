@@ -12,7 +12,8 @@ Everything is JSON. Positions are map metres, time is seconds or 10 ms ticks (ti
 | `POST /v1/attempts` | Prepares a race. Body: `mode` (`race`, `practice`, `personal`, `watch`), `track`, `direction`, `grip`, `handling`, `power` (share of the grip that a full pedal asks for), `device` (for the history), `opponent` (`{"level": …}` or `{"driver": {…}}`), `assist` (`{"mode": "off", "speed", "steering" or "coach", "pace": 0.5 to 1, "guides": […]}`, see [driving assistance](../docs/assistance.md); without it, off). Answer: `{"attempt", "status": "preparing"}` |
 | `GET /v1/attempts/{id}` | `preparing` with a `text`, `failed` with a `text`, or `ready` with the ids of course and ghost, the start, the personal best and, with assistance, the recommended line (`guide`: `points` `[x, y, …]` every `step` metres, `length`) |
 | `GET /v1/assets/{courses\|ghosts\|replays}/{id}` | gzip'd JSON that never changes |
-| `GET /v1/results`, `DELETE /v1/results/{replay}` | Lap history; forget a lap |
+| `GET /v1/results`, `DELETE /v1/results/{replay}` | The newest laps (`limit`, 200 without it), or with `bests=true` every personal best, however old; forget a lap |
+| `GET /v1/best` | `{"best": {"lap_time", "replay", "splits", "driven_at"}}` or `null`: the fastest lap that a lap driven now would be ranked against. Query: `track`, `direction`, `grip`, `handling`, `assist` (the mode), `pace` (counts with `speed` only). Laps from other versions of the physics, the rules or the course do not count |
 | `GET /v1/results/{replay}/telemetry` | A zip: 50 ms rows and a description in the telemetry format of the research project, and all 10 ms rows |
 
 The service answers only to its own page: `Host` must be this computer and `Origin`, if there is one, must be the service itself.
@@ -39,7 +40,8 @@ From the service:
   | | |
   | --- | --- |
   | `steering`, `pedals` | whose they are now: `you` or `ai` |
-  | `state` | `driving`, `off` (the road), `spin`, `lost` (looks the wrong way), `blocked` (a wall is in the way), `backwards`, `failed` (then nothing else follows) |
+  | `gear` | the gear that is in, `F` or `R`. The one asked for waits until the car hardly moves |
+  | `state` | `driving`, `off` (the road), `spin`, `lost` (looks the wrong way), `blocked` (a wall is in the way), `backwards`, `failed` (then no advice follows) |
   | `s` | place on the recommended line, metres from its start |
   | `speed`, `steer`, `pedal` | what is right here: m/s, wheel angle, -1 (full brake) to 1 (full throttle) |
   | `action` | the same for a key: `go`, `hold`, `coast`, `brake` |
@@ -48,7 +50,7 @@ From the service:
   | `corner` | the next one: `distance`, `side`, `kind` (`hairpin`, `tight`, `medium`, `fast`), `speed`; or `null` |
   | `ai_pedal` | what the AI does with the pedals, while it has them |
 - `event`, in order: `split`, `lap`, `invalid` (`off_track`, `missed_checkpoint`, `suspended`), `suspended`, `held`, `resumed`, `end` (`finished`, `wall`, `fault`).
-- `restarted` with the new attempt id, and `saved` with the replay id and whether the lap is a new personal best.
+- `restarted` with the new attempt id, and `saved` with the replay id and whether the lap is a new personal best (`best`, and then `record` as in `/v1/best`).
 
 ## Recordings
 

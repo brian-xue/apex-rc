@@ -101,6 +101,22 @@ def test_the_coach_changes_nothing(handling, seed):
 
 
 @pytest.mark.parametrize("handling", HANDLING)
+@pytest.mark.parametrize("seed", range(3))
+def test_the_coach_changes_nothing_in_reverse(handling, seed):
+    """Stop, back up, stop, go on: with another wheel angle and other pedals every time."""
+    g, off, coach = np.random.default_rng(seed), race(OFF, handling), race(COACH, handling)
+    gears, steer = set(), float(g.uniform(-0.15, 0.15))  # the same on the way back undoes the turn
+    for n, throttle, brake, reverse in ((250, 0.0, 1.0, False), (80, 0.8, 0.0, True), (60, 0.0, 1.0, True), (80, 0.8, 0.0, False), (60, 0.0, 1.0, True), (60, 0.8, 0.0, True)):
+        want = Intent(steer if throttle else 0.0, throttle * float(g.uniform(0.5, 1.0)), brake, reverse)
+        for _ in range(n):
+            step(off, want)
+            step(coach, want)
+            assert np.array_equal(off.attempt.vehicle.state, coach.attempt.vehicle.state)
+            gears.add(coach.assistant.view()["gear"])
+    assert np.array_equal(table(off), table(coach)) and off.phase == coach.phase == "driving" and gears == {"F", "R"}
+
+
+@pytest.mark.parametrize("handling", HANDLING)
 def test_the_coach_changes_nothing_in_a_whole_lap(handling):
     """A lap by the hints, driven again without the coach from the player's inputs alone."""
     e, inputs = Event("Austin"), []
@@ -175,10 +191,30 @@ def test_reverse_is_always_the_players(mode):
     step(r, Intent(throttle=1.0, reverse=True), 100)
     x = r.attempt.vehicle.state
     back = (x[0] - x0[0]) * math.cos(x0[4]) + (x[1] - x0[1]) * math.sin(x0[4])
-    assert back < -0.8 and r.assistant.pedals == YOU  # a good metre backwards
+    assert back < -0.8 and r.assistant.pedals == YOU and r.assistant.view()["gear"] == "R"  # a good metre backwards
+    step(r, Intent(), 1)
+    assert r.assistant.view()["gear"] == ("R" if x[3] > 0.6 else "F")  # asked for forwards while it rolls: the gear waits, and so does the AI
     step(r, Intent(brake=1.0, reverse=True), 100)
     step(r, Intent(), 5 + FINE + EVERY)
-    assert r.assistant.pedals == (AI if mode == SPEED else YOU)  # forwards again: the AI goes on
+    assert r.assistant.pedals == (AI if mode == SPEED else YOU) and r.assistant.view()["gear"] == "F"  # forwards again: the AI goes on
+
+
+@pytest.mark.parametrize("mode", [SPEED, STEERING, COACH])
+def test_a_restart_and_a_pause_leave_nobody_in_the_wrong_seat(mode):
+    r = race(mode)
+    at_start = (r.assistant.steering, r.assistant.pedals)
+    put(r)
+    step(r, Intent(throttle=1.0, reverse=True), 60)
+    held = (r.assistant.steering, r.assistant.pedals, r.assistant.view()["gear"])
+    assert held[1:] == (YOU, "R")
+    r.suspend("asked")
+    r.resume()
+    assert (r.assistant.steering, r.assistant.pedals, r.assistant.view()["gear"]) == held  # a pause changes nothing
+    r.restart("again")
+    assert (r.assistant.steering, r.assistant.pedals, r.assistant.view()["gear"]) == (*at_start, "F") and r.ranked and not r.pending
+    r.k, r.held = 0, None
+    step(r, Intent(), 10)
+    assert (r.assistant.steering, r.assistant.pedals) == at_start and not r.controls.reverse
 
 
 # ---------------------------------------------------------------- spins, grass, standing across the road
@@ -496,7 +532,9 @@ def test_every_kind_of_help_has_its_own_records():
     classes = {(m, h): e.record_class(h, Help(m, 0.6).identity() if m != OFF else None) for m in MODES for h in HANDLING}
     assert len(set(classes.values())) == len(classes)
     r = {p: race(SPEED, pace=p).described() for p in (0.5, 0.9)}
-    assert r[0.5]["record_class"] == r[0.9]["record_class"] == classes[SPEED, "simcade"]  # the pace is a setting, not a class
+    assert len({r[0.5]["record_class"], r[0.9]["record_class"], classes[SPEED, "simcade"]}) == 3  # the AI drives the pace: every pace has its own
+    for m in (STEERING, COACH):  # there the player drives, and the pace is only advice. These are the classes the laps had before Auto Speed was split
+        assert {e.record_class("simcade", Help(m, p).identity()) for p in (0.5, 0.9)} == {key(dict(event=e.key, handling="simcade", controls=controls_module.VERSION, assist=dict(mode=m, version=advisor.VERSION)))}
     assert r[0.9]["assist"] == dict(mode=SPEED, pace=0.9, guides=list(Help().guides), line=advisor.LINE, version=advisor.VERSION, failed=None)
 
 

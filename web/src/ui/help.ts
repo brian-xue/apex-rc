@@ -1,7 +1,7 @@
 // Driving help on screen: who has the wheel and who the pedals, what to do with them, the speed to aim for, and the next corner.
-import { BrakeBeep, CueBoard, KeyHint, SpeedHint, cue } from "../help.ts";
-import { keyName, type Intent, type Keys } from "../input.ts";
-import type { AssistView, CarState, Guide, Hands } from "../types.ts";
+import { BrakeBeep, CueBoard, Handover, KeyHint, SpeedHint, cue } from "../help.ts";
+import { keyName, type Intent, type Keys, type Names } from "../input.ts";
+import type { AssistView, CarState, Guide, Hands, HelpMode } from "../types.ts";
 import { h } from "./dom.ts";
 
 const LOCK = 0.4189, NEAR = 0.05; // [rad] full lock, and how close to the hint is right
@@ -10,7 +10,7 @@ const across = (a: number) => 50 - 49 * Math.sign(a) * Math.pow(Math.min(1, Math
 export const WHO: Record<Hands, string> = { you: "You", ai: "AI" };
 
 export interface HelpData {
-  view: AssistView; car: CarState; intent: Intent; guides: Guide[]; keys: Keys;
+  view: AssistView; car: CarState; intent: Intent; mode: HelpMode; guides: Guide[]; keys: Keys; names: Names;
   digital: { steering: boolean; pedals: boolean }; // keys, not sticks
   live: boolean; // driving, not counting down
 }
@@ -51,7 +51,7 @@ export class HelpPanel {
   readonly aim = h("div.aim", { hidden: true });
   /** The driver should brake now. */
   onBrake: () => void = () => {};
-  private key = new KeyHint(); private speed = new SpeedHint(); private beep = new BrakeBeep(); private board = new CueBoard();
+  private key = new KeyHint(); private speed = new SpeedHint(); private beep = new BrakeBeep(); private board = new CueBoard(); private hands = new Handover();
   private text: Record<string, string> = {};
 
   constructor() {
@@ -59,7 +59,7 @@ export class HelpPanel {
     this.feet.bar.append(h("i.mid"), this.stop, this.gas, this.want);
   }
   clear() {
-    this.key = new KeyHint(); this.speed = new SpeedHint(); this.beep = new BrakeBeep(); this.board = new CueBoard();
+    this.key = new KeyHint(); this.speed = new SpeedHint(); this.beep = new BrakeBeep(); this.board = new CueBoard(); this.hands = new Handover();
     this.el.hidden = this.cue.hidden = this.aim.hidden = true;
   }
   private put(k: string, el: HTMLElement, v: string) { if (this.text[k] !== v) { this.text[k] = v; el.textContent = v; } }
@@ -99,7 +99,8 @@ export class HelpPanel {
       this.look("aimed", this.aim, `aim ${s.verdict}`);
     }
     // the next corner, or what is wrong
-    const c = this.board.next(now, d.live ? cue(a, v, { reverse: digital.pedals ? keyName(keys.reverse[0]) : "the reverse button" }) : null), show = c && (c.kind === "warn" || on("cues"));
+    const taken = this.hands.next(now, d.mode, a.pedals), said = d.live ? cue(a, v, { mode: d.mode, gear: intent.gear, names: d.names }) : null;
+    const c = this.board.next(now, said?.kind === "warn" ? said : (d.live && taken) || said), show = c && (c.kind === "warn" || c.kind === "note" || on("cues"));
     this.cue.hidden = !show;
     if (show) {
       this.put("title", this.title, c.text);

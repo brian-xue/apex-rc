@@ -21,7 +21,7 @@ After setup the game runs offline.
 | --- | --- |
 | A, D or arrows | steer |
 | W, S or arrows | throttle, brake |
-| X | reverse, once the car is almost at rest |
+| X | reverse gear, and forwards again. It goes in once the car is almost at rest; then hold the throttle |
 | R | retry |
 | Esc or P | pause (the lap no longer counts) |
 | C, mouse wheel | camera turns with the car, zoom |
@@ -44,7 +44,7 @@ A full pedal asks for 50 % of the grip. Settings let you raise that, but braking
 - *Driving Coach*: you do everything, and see where to brake, how fast to be and how far to steer.
 - *Off*: just you and the car.
 
-The pace goes from 50 to 100 %, every hint on screen has a switch, and laps with assistance have their own records. [More about it](docs/assistance.md), with measurements.
+The pace goes from 50 to 100 %, every hint on screen has a switch, and laps with assistance have their own records, with Auto Speed for every pace. [More about it](docs/assistance.md), with measurements.
 
 ## Modes
 

@@ -1,8 +1,10 @@
+import { Bests } from "../bests.ts";
 import { lapTime, trackName } from "../format.ts";
 import { GUIDES, HELP, helpLabel } from "../help.ts";
+import { keyName, type Action } from "../input.ts";
 import * as net from "../net.ts";
 import type { Settings } from "../settings.ts";
-import type { Catalog, Hands, HelpMode, Level, Mode, Order, Result } from "../types.ts";
+import type { Best, Catalog, Hands, HelpMode, Level, Mode, Order } from "../types.ts";
 import { choice, h } from "./dom.ts";
 import { WHO } from "./help.ts";
 import { TrackMap } from "./map.ts";
@@ -21,20 +23,23 @@ export interface MenuActions { start(order: Order): void; records(): void; setti
 export class Menu {
   readonly el = h("main.menu");
   private map = new TrackMap(560, 340);
-  private cat: Catalog; private s: Settings; private act: MenuActions; private results: Result[] = [];
+  private cat: Catalog; private s: Settings; private act: MenuActions;
+  private bests = new Bests(net.best, () => { if (!this.sliding) this.draw(); });
+  private sliding = false; // the pace is being dragged: drawing the menu again would let go of it
   constructor(cat: Catalog, s: Settings, act: MenuActions) {
     this.cat = cat; this.s = s; this.act = act;
     if (!cat.tracks.some((t) => t.name === s.track && t.installed)) s.track = "Austin";
     this.draw();
   }
-  async refresh() {
-    this.results = await net.results().catch(() => []);
+  refresh() {
+    this.bests.forget();
     this.draw();
   }
   private get track() { return this.cat.tracks.find((t) => t.name === this.s.track)!; }
   private get levels(): Level[] { return this.track.levels[`${this.s.direction}-${this.s.grip}`] ?? []; }
-  private get best(): Result | undefined {
-    return this.results.find((r) => r.best && r.track === this.s.track && r.direction === this.s.direction && r.grip === this.s.grip && r.handling === this.s.handling && (r.assist?.mode ?? "off") === this.help);
+  private get best(): Best | null | undefined {
+    const { track, direction, grip, handling, help } = this.s;
+    return this.bests.get({ track, direction, grip, handling, assist: this.help, pace: help.pace });
   }
   /** The kind of driving help for the next race. */
   private get help(): HelpMode { return this.cat.assist && this.s.mode !== "watch" ? this.s.help.mode : "off"; }
@@ -83,24 +88,24 @@ export class Menu {
     if (this.help === "off") return null;
     const [min, max] = this.cat.assist!.pace, share = (v: number) => `${Math.round(v * 100)} %`, out = h("output", share(z.pace));
     return h("fieldset.custom.help", h("legend", m.name), h("p", m.about), h("p.hands", who("Steering", m.steering), who("Throttle and brake", m.pedals)),
-      h("label.slider", h("span", "Pace"), h("input", { type: "range", min, max, step: 0.05, value: String(z.pace), oninput: (e: Event) => { z.pace = +(e.target as HTMLInputElement).value; out.textContent = share(z.pace); this.act.changed(); } }), out),
+      h("label.slider", { "data-k": "pace" }, h("span", "Pace"), h("input", { type: "range", min, max, step: 0.05, value: String(z.pace), oninput: (e: Event) => { z.pace = +(e.target as HTMLInputElement).value; out.textContent = share(z.pace); this.sliding = true; this.act.changed(); }, onchange: () => { this.sliding = false; this.draw(); } }), out),
       h("div.toggles", ...m.guides.map((g) => h("label.toggle", h("input", { type: "checkbox", checked: z.guides[g], onchange: (e: Event) => { z.guides[g] = (e.target as HTMLInputElement).checked; this.act.changed(); } }), h("span", GUIDES[g])))));
   }
   private keys(): Node {
-    const k = (...names: string[]) => names.map((n) => h("kbd", n)), m = HELP[this.help];
-    return h("p.keys", ...(m.steering === "you" ? [...k("A", "D"), " steer  "] : []), ...(m.pedals === "you" ? [...k("W"), " throttle  "] : []), ...k("S"), m.pedals === "you" ? " brake  " : " brake, whenever you want  ",
-      ...k("X"), " reverse  ", ...k("R"), " retry. A gamepad works too.");
+    const { keys, device } = this.s.input, k = (...a: Action[]) => a.map((x) => h("kbd", keyName(keys[x][0]))), m = HELP[this.help], mouse = device === "mouse";
+    return h("p.keys", ...(m.steering !== "you" ? [] : mouse ? ["Mouse steers  "] : [...k("left", "right"), " steer  "]), ...(m.pedals === "you" ? [...k("throttle"), " throttle  "] : []), ...k("brake"), m.pedals === "you" ? " brake  " : " brake, whenever you want  ",
+      ...k("reverse"), " reverse gear, and forwards again  ", ...k("retry"), " retry.", device === "auto" ? " A gamepad works too." : mouse ? " The mouse buttons are throttle and brake." : "");
   }
 
   draw() {
-    const s = this.s, focus = (document.activeElement as HTMLInputElement | null)?.closest(".choice, select")?.getAttribute("data-k");
+    const s = this.s, focus = (document.activeElement as HTMLInputElement | null)?.closest(".choice, .slider, select")?.getAttribute("data-k");
     if (s.mode !== "practice" && s.opponent !== "custom" && !(s.opponent === "best" && s.mode === "race") && !this.levels.some((l) => l.name === s.opponent)) {
       s.opponent = (this.levels.find((l) => l.name === "normal") ?? this.levels[0])?.name ?? "custom";
     }
     const order = this.order(), best = this.best, level = this.levels.find((l) => l.name === s.opponent);
     const opponents = [
       ...this.levels.map((l) => ({ value: l.name, text: LEVELS[l.name] ?? l.name, note: l.missing_policy ? "policy missing" : l.time ? lapTime(l.time) : "", disabled: l.missing_policy })),
-      ...(s.mode === "race" ? [{ value: "best", text: "Your best", note: best ? lapTime(best.lap_time) : "no lap yet", disabled: !best }] : []),
+      ...(s.mode === "race" ? [{ value: "best", text: "Your best", note: best ? lapTime(best.lap_time) : best === null ? "no lap yet" : "…", disabled: !best }] : []),
       ...this.more(),
     ];
     const rows: [string, HTMLElement][] = [
@@ -124,9 +129,9 @@ export class Menu {
         level?.missing_policy ? h("p.hint", "This driver needs a learned policy. Install it with: uv run car-game setup") : null,
         h("button.primary", { disabled: !order, onclick: () => { const o = this.order(); if (o) this.act.start(o); } }, s.mode === "watch" ? "Watch the lap" : s.mode === "practice" ? "Start practice" : "Start race"),
         s.mode === "watch" ? null : this.keys()),
-      h("section.preview", this.map.el, h("dl", h("dt", "Length"), this.len, h("dt", "Your best"), h("dd", best ? lapTime(best.lap_time) : "–", best?.assist ? h("small", ` with ${helpLabel(best.assist)}`) : null)), help, this.helpBox()));
+      h("section.preview", this.map.el, h("dl", h("dt", "Length"), this.len, h("dt", "Your best"), h("dd", best ? lapTime(best.lap_time) : best === null ? "–" : "…", best && this.help !== "off" ? h("small", ` with ${this.help === "speed" ? helpLabel({ mode: "speed", pace: s.help.pace }) : HELP[this.help].name}`) : null)), help, this.helpBox()));
     void this.preview();
-    if (focus) (this.el.querySelector(`[data-k="${focus}"] input:checked, select[data-k="${focus}"]`) as HTMLElement | null)?.focus();
+    if (focus) (this.el.querySelector(`[data-k="${focus}"] input:checked, .slider[data-k="${focus}"] input, select[data-k="${focus}"]`) as HTMLElement | null)?.focus();
   }
   private more(): { value: string; text: string; note?: string; disabled?: boolean }[] { return [{ value: "custom", text: "Custom", note: "your settings" }]; }
   private len = h("dd", "–");

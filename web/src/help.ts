@@ -1,5 +1,6 @@
 // Driving assistance, as far as the page is concerned: names, who has which control, and hints that stand still long enough to be read.
 // What to do is decided by the simulation (backend/assist); this only says it.
+import type { Names } from "./input.ts";
 import type { AssistView, Guide, Hands, HelpMode } from "./types.ts";
 
 export const HELP: Record<HelpMode, { name: string; note: string; about: string; steering: Hands; pedals: Hands; guides: Guide[] }> = {
@@ -48,17 +49,34 @@ export class BrakeBeep {
 }
 const REACT = 0.2; // [s]
 
-export interface Cue { kind: "corner" | "brake" | "warn"; side?: "left" | "right"; text: string; detail: string; way: number } // way: 1 far, 0 here
+export interface Cue { kind: "corner" | "brake" | "warn" | "note"; side?: "left" | "right"; text: string; detail: string; way: number } // way: 1 far, 0 here
 const KIND: Record<string, string> = { hairpin: "Hairpin", tight: "Tight", medium: "Medium", fast: "Wide" };
 
-/** The one thing to say now. ``keys``: what the player calls the key for reverse. */
-export function cue(a: AssistView, v: number, keys: { reverse: string }): Cue | null {
-  const warn = (text: string, detail: string): Cue => ({ kind: "warn", text, detail, way: 0 }), mine = a.pedals === "you", steers = a.steering === "you", still = v < 0.4;
+/** What the player chose and has at hand. ``gear``: the one asked for; the car changes only when it hardly moves. */
+export interface Driver { mode: HelpMode; gear: "F" | "R"; names: Names }
+const warn = (text: string, detail: string): Cue => ({ kind: "warn", text, detail, way: 0 });
+
+/** The way into reverse, back, and out of it again, one step at a time. The key only changes the gear: the throttle moves the car. */
+function reversing(a: AssistView, v: number, { mode, gear, names: n }: Driver): Cue | null {
+  const on = mode === "speed" && a.state !== "lost" ? "the AI drives on" : `hold ${n.throttle}`;
+  if (gear === "R" && a.gear !== "R") return warn("Still rolling forwards", `Hold ${n.brake} until the car stands, or press ${n.reverse} to go on forwards`);
+  if (gear === "R" && v < STILL) return warn("Reverse gear", `Hold ${n.throttle} to back up${a.state === "blocked" ? "" : `, or press ${n.reverse} for forwards`}`);
+  if (gear === "R") return warn("Backing up", `Enough room? Hold ${n.brake}, press ${n.reverse}, then ${on}`);
+  if (a.gear === "R" || (a.state === "backwards" && a.pedals === "you")) return warn("Still rolling back", `Hold ${n.brake} until the car stands, then ${on}`);
+  return a.state === "backwards" ? warn("Rolling back", "The AI brakes") : null;
+}
+const STILL = 0.4; // [m/s]
+
+/** The one thing to say now. */
+export function cue(a: AssistView, v: number, d: Driver): Cue | null {
+  const mine = a.pedals === "you", steers = a.steering === "you", still = v < STILL, n = d.names;
+  const back = mine && d.mode === "speed" ? "The pedals are yours. " : ""; // they were the AI's until now
+  if (a.state === "spin") return warn("Spin", mine ? `Hold ${n.brake} until the car stands` : "The AI brakes");
+  const r = reversing(a, v, d);
+  if (r) return r;
   if (a.state === "failed") return warn("Assistance has stopped", "You have all the controls");
-  if (a.state === "spin") return warn("Spin", mine ? "Brake until the car stands" : "The AI brakes");
-  if (a.state === "blocked") return still ? warn("Wall ahead", `Back up with ${keys.reverse}`) : warn("Wall ahead", steers ? "Steer away from it" : "Brake");
-  if (a.state === "lost") return warn("Wrong way round", !mine ? "The AI stops" : steers ? "Turn the car round" : "Drive slowly, the AI turns it");
-  if (a.state === "backwards") return warn("Backwards", `${keys.reverse} changes to forwards`);
+  if (a.state === "blocked") return warn("Wall ahead", still ? (mine ? `${back}Press ${n.reverse}, then hold ${n.throttle} to back up` : "The AI stops") : steers ? "Steer away from it" : "Brake");
+  if (a.state === "lost") return warn("Wrong way round", !mine ? "The AI stops" : steers ? `${back}Hold ${n.throttle} and steer to turn round` : "Drive slowly, the AI turns it");
   if (a.state === "off") return warn("Off the road", !mine ? "Steer back" : steers ? "Steer back slowly" : "Drive slowly, the AI steers back");
   const c = a.corner, name = c ? `${KIND[c.kind] ?? "Corner"} ${c.side}` : "", speed = c && mine ? `${Math.round(c.speed * 3.6)} km/h` : "";
   if (mine && a.brake_in != null && a.brake_in <= Math.max(REACT * v, 0.5) && v > 1) return { kind: "brake", side: c?.side, text: "Brake", detail: c ? `${name}, ${speed}` : "", way: 0 };
@@ -76,5 +94,17 @@ export class CueBoard {
     if (same) this.shown = c;
     else if ((c && c.kind !== "corner") || now - this.since > 450) { this.shown = c; this.since = now; }
     return this.shown;
+  }
+}
+
+/** Auto Speed gives the pedals back by itself. When the AI takes them again, that is said for a moment, too. */
+export class Handover {
+  private was: Hands | null = null;
+  private until = -Infinity;
+  next(now: number, mode: HelpMode, pedals: Hands): Cue | null {
+    if (mode === "speed" && this.was === "you" && pedals === "ai") this.until = now + 2000;
+    if (pedals === "you") this.until = -Infinity;
+    this.was = pedals;
+    return now < this.until ? { kind: "note", text: "The AI has the pedals", detail: "You steer, and can brake", way: 0 } : null;
   }
 }

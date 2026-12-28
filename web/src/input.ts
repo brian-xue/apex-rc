@@ -27,6 +27,21 @@ export const DEFAULT_INPUT: InputSettings = { keys: DEFAULT_KEYS, device: "auto"
 /** What a key is called on screen. */
 export const keyName = (code: string) => code.replace(/^Key|^Digit/, "").replace("ArrowLeft", "←").replace("ArrowRight", "→").replace("ArrowUp", "↑").replace("ArrowDown", "↓").replace("Escape", "Esc");
 
+/** What the player calls the controls that matter when the car has to go backwards, to put after "press" or "hold". */
+export interface Names { reverse: string; throttle: string; brake: string }
+const BUTTONS: [RegExp, string][] = [ // of a standard gamepad, in the order of the browser
+  [/054c|playstation|dualshock|dualsense/i, "Cross Circle Square Triangle L1 R1 L2 R2 Share Options L3 R3"],
+  [/057e|nintendo|switch|joy-con/i, "B A Y X L R ZL ZR − + L3 R3"],
+  [/./, "A B X Y LB RB LT RT View Menu LS RS"],
+];
+export function controlNames(s: InputSettings, pad: Pick<Gamepad, "id" | "mapping"> | null): Names {
+  const key = (a: Action) => keyName(s.keys[a][0]);
+  if (!pad) return s.device === "mouse" ? { reverse: key("reverse"), throttle: "the left mouse button", brake: "the right mouse button" } : { reverse: key("reverse"), throttle: key("throttle"), brake: key("brake") };
+  const p = s.pads[pad.id] ?? STANDARD_PAD, names = pad.mapping === "standard" ? BUTTONS.find(([z]) => z.test(pad.id))![1].split(" ") : [];
+  const pull = (z: PadProfile["throttle"], what: string) => ("button" in z && names[z.button]) || what;
+  return { reverse: p.reverse < 0 ? `${key("reverse")} on the keyboard` : names[p.reverse] ?? `button ${p.reverse + 1}`, throttle: pull(p.throttle, "the throttle"), brake: pull(p.brake, "the brake") };
+}
+
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 export function shaped(v: number, deadZone: number, curve: number): number {
@@ -49,6 +64,7 @@ export class Input {
   get source(): string { return this.settings.device === "mouse" ? "mouse" : this.settings.device === "auto" && this.padId ? this.padId.slice(0, 120) : "keyboard"; }
   private mouse = { x: 0, throttle: 0, brake: 0, seen: false };
   private gear: "F" | "R" = "F";
+  private byKeys = false; // a gamepad is there, but the keyboard was used last
   private padId: string | null = null;
   private padIsNeutral = false;
   /** Set by the game. ``edge``: something changed that should not wait for the next frame. */
@@ -81,6 +97,7 @@ export class Input {
     this.gear = "F";
     this.enabled = true;
   }
+  names(): Names { return controlNames(this.settings, this.byKeys ? null : this.pad()); }
   private button(e: PointerEvent, v: number) {
     if (v && (!this.enabled || this.settings.device !== "mouse" || (e.target as HTMLElement).closest?.("button"))) return; // a release always counts
     if (e.button === 0) this.mouse.throttle = v;
@@ -101,6 +118,7 @@ export class Input {
     if (!this.enabled || !a) return;
     e.preventDefault();
     if (e.repeat) return;
+    this.byKeys = true;
     if (a === "retry" || a === "pause" || a === "camera") { if (down) this.onAction(a); return; }
     if (a === "reverse" && down) this.gear = this.gear === "F" ? "R" : "F";
     this.onEdge();
@@ -129,11 +147,12 @@ export class Input {
       if (pad.id !== this.padId) { this.padId = pad.id; this.padIsNeutral = false; }
       if (!this.padIsNeutral) this.padIsNeutral = Math.abs(steer) < 0.3 && t < 0.2 && b < 0.2; // a new device first has to be at rest
       if (this.padIsNeutral) {
+        if (steer || t || b) this.byKeys = false;
         if (!k.steer) k.steer = steer;
         k.throttle = Math.max(k.throttle, t);
         k.brake = Math.max(k.brake, b);
       }
-      this.press(pad, p.reverse, () => { this.gear = this.gear === "F" ? "R" : "F"; });
+      this.press(pad, p.reverse, () => { this.byKeys = false; this.gear = this.gear === "F" ? "R" : "F"; });
       this.press(pad, p.retry, () => this.onAction("retry"));
       this.press(pad, p.pause, () => this.onAction("pause"));
     }

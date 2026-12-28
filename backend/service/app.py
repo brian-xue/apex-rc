@@ -4,6 +4,7 @@
     GET  /v1/tracks/{name}/preview        the shape of a track, for the menu
     GET  /v1/assets/{kind}/{id}           a course, ghost or replay. It never changes
     POST /v1/attempts                     prepare a race -> {"attempt", "status"}
+    GET  /v1/best                         the personal best under given conditions
     GET  /v1/results/{replay}/telemetry   a lap as CSV and JSON, in the format of the research project
     GET  /v1/attempts/{id}                its status and, once ready, everything the client has to load
     WS   /v1/live                         input up, states and events down
@@ -23,7 +24,7 @@ import numpy as np
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..paths import MAPS, REPO, asset
 from ..records.export import export
@@ -85,8 +86,25 @@ class Game:
         self.store = Store()
         self.link = Link(self.heard)
         self.saving: set[asyncio.Task] = set()
+        self.classes: dict[tuple, asyncio.Future] = {}  # conditions -> their record class, as the simulation works it out
 
-    def prepare(self, order: Order) -> dict:
+    async def best(self, order: Order) -> dict | None:
+        """The fastest lap that a lap driven now would be ranked against, however long ago it was. Older versions of the physics or the course have other classes."""
+        a = order.assist
+        where = (order.track, order.direction, round(order.grip, 3), order.handling, a.mode, round(a.pace, 2) if a.mode == "speed" else 0.6)
+        await asyncio.gather(*self.saving, return_exceptions=True)  # the lap that has just ended counts, too
+        if not self.store.any_best(*where[:5]):
+            return None
+        if (f := self.classes.get(where)) is None:
+            f = self.classes[where] = asyncio.get_running_loop().create_future()
+            self.link.send("class", where)
+        try:
+            mine = await asyncio.wait_for(asyncio.shield(f), 20)
+        except TimeoutError as e:
+            raise HTTPException(503, "The simulation is busy with a race.") from e
+        return self.store.best(mine) if mine else None
+
+    async def prepare(self, order: Order) -> dict:
         d = order.model_dump()
         d["opponent"] = {k: v for k, v in (d["opponent"] or {}).items() if v is not None}
         if (z := d["opponent"].get("driver")) is not None and z.get("weights") is None:
@@ -94,7 +112,7 @@ class Game:
         if d["mode"] == "watch":  # nobody drives
             d["assist"] = Assist().model_dump()
         if d["mode"] == "personal":
-            best = self.store.best_of(d)
+            best = await self.best(order)
             if best is None:
                 raise HTTPException(409, "There is no valid lap of yours under these conditions yet. Race first.")
             d["opponent"] = {"replay": best["replay"]}
@@ -122,6 +140,9 @@ class Game:
             self.status = dict(self.status, attempt=m[1])
             if self.player:
                 self.player.event(dict(v=1, type="restarted", attempt=m[1], key=m[2]))
+        elif kind == "class":
+            if (f := self.classes.get(m[1])) and not f.done():
+                f.set_result(m[2])
         elif kind == "ready":
             self.catalog = m[1]
             self.ready.set()
@@ -132,6 +153,9 @@ class Game:
         elif kind == "failed" and self.status.get("attempt") == m[1]:
             self.status = dict(self.status, status="failed", text=m[2])
         elif kind == "died":
+            for f in self.classes.values():
+                if not f.done():
+                    f.set_result(None)
             self.status = dict(self.status, status="failed", text="The simulation has stopped. Restart car-game.")
             if self.player:
                 self.player.event(dict(v=1, type="event", event="died"))
@@ -238,7 +262,7 @@ def create() -> FastAPI:
     @app.post("/v1/attempts")
     async def attempts(order: Order):
         await game().ready.wait()
-        return game().prepare(order)
+        return await game().prepare(order)
 
     @app.get("/v1/attempts/{attempt}")
     async def attempt(attempt: str):
@@ -248,8 +272,17 @@ def create() -> FastAPI:
         return s
 
     @app.get("/v1/results")
-    async def results(limit: int = 200):
-        return dict(results=game().store.history(min(max(limit, 1), 1000)))
+    async def results(limit: int = 200, bests: bool = False):
+        return dict(results=game().store.bests() if bests else game().store.history(min(max(limit, 1), 1000)))
+
+    @app.get("/v1/best")
+    async def best(track: str, direction: str = "forward", grip: float = 1.0, handling: str = "simulation", assist: str = "off", pace: float = 0.6):
+        try:
+            order = Order(track=track, direction=direction, grip=grip, handling=handling, assist=Assist(mode=assist, pace=pace))
+        except ValidationError as e:
+            raise HTTPException(422, "no such conditions") from e
+        await game().ready.wait()
+        return dict(best=await game().best(order))
 
     @app.delete("/v1/results/{replay}")
     async def forget(replay: str):

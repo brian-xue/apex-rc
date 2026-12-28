@@ -20,6 +20,7 @@ Everything on screen has its own switch.
 - **Pedals.** The filled part is what the pedals do now, the white mark is what they should do. The key for it lights up; a green frame around the throttle key means: hold this speed.
 - **Line on the road.** Green arrows: accelerate. Amber dashes: roll. Red bars: brake. This is worked out from the speed you have, so if you are slow, the red bars move towards the corner. White arrows only show the way, because the car is not under control.
 - **Beside the time.** The next corner, its speed, and how close it is; *Brake*; or what to do after a spin, on the grass or in front of a wall.
+- **Backing up.** The key for reverse only changes the gear, and only once the car hardly moves. The display says every step when it is due, with the names of your own keys or buttons: change gear, throttle, brake, change back, and then who drives on.
 
 ## What you can rely on
 
@@ -32,8 +33,8 @@ Everything on screen has its own switch.
 | --- | --- | --- |
 | The car spins | The AI brakes to a standstill, then the pedals are yours | The AI steers against it, you brake |
 | It looks the wrong way | The same. The AI takes the pedals back once the car has looked along the road for 0.2 s | Your steering keys come first, the AI helps when you let go |
-| A slow car heads for a wall | The AI stops and gives you the pedals: back up | The AI steers away or asks you to back up; below 1 m/s your steering keys come first |
-| Reverse gear | The pedals are yours at once | The AI steers backwards, too; below 1 m/s your steering keys come first |
+| A slow car heads for a wall | The AI stops and gives you the pedals: reverse gear, then throttle | The AI steers away or asks you to back up; below 1 m/s your steering keys come first |
+| Reverse gear | The pedals are yours at once. The AI takes them back 0.2 s after you are in the forward gear again and the car can go on | The AI steers backwards, too; below 1 m/s your steering keys come first |
 | Off the road | Back at walking pace, 1.8 to 2.7 m/s | The AI steers back, past the beginnings of walls |
 | The assistance breaks | The game pauses, then everything is yours | The same |
 
@@ -41,7 +42,7 @@ If the Coach breaks, the hints disappear and the game goes on. A retry starts th
 
 ## Records
 
-Every kind of assistance has its own personal bests, per track, direction, road and handling, and so does the Coach. Laps without assistance keep the records they had. The pace is stored and shown, but does not separate records. Every recording keeps the kind of assistance, its pace, the guidance shown, the racing line and the version (`meta.assist`).
+Every kind of assistance has its own personal bests, per track, direction, road and handling, and so does the Coach. Laps without assistance keep the records they had. With Auto Speed, every pace has its own, too, because there the AI drives the pace. With Auto Steering and the Coach the pace is only advice: it is stored and shown, but does not separate records. Laps from before this rule were sorted by the pace stored with them; none was lost. Every recording keeps the kind of assistance, its pace, the guidance shown, the racing line and the version (`meta.assist`).
 
 ## How it works
 
@@ -117,7 +118,7 @@ Beside Auto Speed steers the *normal* player below, with keys in Simcade and a s
 - Because of that braking, a lap with Auto Speed takes 5 to 50 % longer than the pace promises, depending on how calmly you steer.
 - The advice knows one racing line. If you find a better one, the steering hint will not agree with you.
 - In front of a wall, or across the road, you have to back up yourself. The assistance only says so.
-- The pace does not separate records: a lap at 100 % and one at 50 % compete with each other.
+- With Auto Steering and the Coach, a lap at 100 % and one at 50 % compete with each other.
 - A real gamepad, a real RC transmitter and the sounds are untested.
 
 ## Try it without a person

@@ -3,8 +3,8 @@
 One tick is always 10 ms of simulated time. The computer's clock only decides when it runs. If the computer falls behind by more than 100 ms,
 the run is suspended instead of skipping or stretching time.
 
-Messages are tuples ``(type, ...)`` on a pipe. In: prepare, start, input, restart, suspend, resume, leave, quit. Out: ready, status, prepared,
-failed, state (text for the client), event, result.
+Messages are tuples ``(type, ...)`` on a pipe. In: prepare, start, input, restart, suspend, resume, leave, class, quit. Out: ready, status, prepared,
+failed, state (text for the client), event, result, class.
 """
 
 from __future__ import annotations
@@ -239,12 +239,25 @@ class Race:
             self.tell(e)
 
 
+def record_class(track: str, direction: str, grip: float, handling: str, mode: str, pace: float) -> str | None:
+    """Where a lap driven now, under these conditions, would be ranked. It takes a second or two when the track has not been loaded yet."""
+    from ..assist.assistant import OFF, Help
+    from ..race.event import Event
+
+    try:
+        return Event(track, direction, grip).record_class(handling, Help(mode, pace).identity() if mode != OFF else None)
+    except Exception:  # noqa: BLE001 - a track that is not installed, for example: nobody can race there either
+        traceback.print_exc()
+        return None
+
+
 def main(pipe):
     """Runs until the service goes away."""
     import warnings
 
     warnings.filterwarnings("ignore")
     race: Race | None = None
+    asked: deque[tuple] = deque()  # record classes somebody wants to know. A race that is being driven goes first
     try:
         from .catalog import catalog
 
@@ -260,6 +273,9 @@ def main(pipe):
                     return
                 if kind == "leave" and race and race.base != m[1]:
                     continue  # another race has been prepared since
+                if kind == "class":
+                    asked.append(m[1])
+                    continue
                 if kind in ("prepare", "leave") and race:
                     race.put_away()
                 if kind == "prepare":
@@ -291,5 +307,7 @@ def main(pipe):
                     race = None
             if race:
                 race.turn()
+            while asked and not (race and race.due is not None):
+                pipe.send(("class", asked[0], record_class(*asked.popleft())))
     except (EOFError, BrokenPipeError, KeyboardInterrupt):
         pass
