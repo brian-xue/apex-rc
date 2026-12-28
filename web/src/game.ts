@@ -174,7 +174,8 @@ export class Game {
       time: end ? (end.time ?? t) : tick < 0 ? 0 : t - (newest?.lap_start ?? 0), gap: end?.time != null && end.ghost_time != null ? end.time - end.ghost_time : newest?.gap ?? null,
       best: best?.lap_time ?? null, bestLabel: "Your best",
       sector: Math.min(newest?.sector ?? 1, this.course!.splits.length), sectors: this.course!.splits.length, valid: !this.invalid, reason: this.invalid ?? "",
-      car, ghost: over > 1 ? null : ghost, reverse: this.intent.gear === "R", lap: mode === "practice" ? newest?.lap ?? 1 : null,
+      car, ghost: over > 1 ? null : ghost, reverse: newest?.gear === "R", // the gear that is in, not the one asked for
+      lap: mode === "practice" ? newest?.lap ?? 1 : null,
       note: target ? `${mode === "personal" ? "Your best" : target.label} ${target.valid ? lapTime(target.lap_time) : "did not finish"}` : "",
       with: helpLabel(help),
       help: view && car && !this.ending ? { view, car, intent: this.intent, mode: help!.mode, guides: help!.guides, keys: this.settings.input.keys, names: this.input.names(), digital: { steering: this.input.source === "keyboard", pedals: this.input.source === "keyboard" || this.input.source === "mouse" }, live: driving } : null,

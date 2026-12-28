@@ -59,7 +59,7 @@ test("the most urgent thing is said, and only one", () => {
   assert.equal(cue(view({ corner, brake_in: 0.5 }), 5, keys)!.text, "Brake");
   assert.equal(cue(view({ corner, brake_in: 0.5, pedals: "ai" }), 5, keys)!.kind, "corner"); // the AI brakes: nothing to do
   assert.equal(cue(view({ corner, brake_in: 0.5, state: "spin" }), 5, keys)!.text, "Spin");
-  assert.equal(cue({ steering: "you", pedals: "you", gear: "F", state: "failed" }, 5, keys)!.detail, "You have all the controls");
+  assert.equal(cue({ steering: "you", pedals: "you", gear: "F", state: "failed" }, 5, keys)!.detail, "You have all the controls until you restart with R");
 });
 const says = (a: Partial<AssistView>, v: number, d: Partial<Driver> = {}) => { const c = cue(view(a), v, { ...keys, ...d }); return c && `${c.text}: ${c.detail}`; };
 test("every step of backing up is said when it is due, with the throttle", () => {
@@ -90,9 +90,23 @@ test("with Auto Speed, it is said whose the pedals are", () => {
   assert.ok(h.next(3900, mode, ai));
   assert.equal(h.next(4100, mode, ai), null);
 });
+test("after the assistance has failed, nobody is promised that the AI drives on", () => {
+  const own = controlNames({ ...DEFAULT_INPUT, keys: { ...DEFAULT_KEYS, reverse: ["KeyQ"], throttle: ["ArrowUp"], retry: ["KeyT"] } }, null);
+  for (const mode of ["speed", "steering", "coach"] as const) {
+    const failed = (gear: "F" | "R", v: number, asked: "F" | "R", names = keys.names) => { const c = cue({ steering: "you", pedals: "you", gear, state: "failed" }, v, { mode, gear: asked, names })!; return `${c.text}: ${c.detail}`; };
+    assert.equal(failed("F", 3, "F"), "Assistance has stopped: You have all the controls until you restart with R");
+    assert.equal(failed("F", 3, "R"), "Still rolling forwards: Hold S until the car stands, or press X to go on forwards");
+    assert.equal(failed("R", 0, "R"), "Reverse gear: Hold W to back up, or press X for forwards");
+    assert.equal(failed("R", 1, "R"), "Backing up: Enough room? Hold S, press X, then hold W. No assistance until you restart");
+    assert.equal(failed("R", 1, "F"), "Still rolling back: Hold S until the car stands, then hold W. No assistance until you restart");
+    assert.equal(failed("R", 1, "R", own), "Backing up: Enough room? Hold S, press Q, then hold ↑. No assistance until you restart");
+    assert.equal(failed("F", 0, "F", own), "Assistance has stopped: You have all the controls until you restart with T");
+    for (const gear of ["F", "R"] as const) for (const asked of ["F", "R"] as const) for (const v of [0, 1, 5]) assert.doesNotMatch(failed(gear, v, asked), /\bAI\b/);
+  }
+});
 test("the instructions name the player's own controls", () => {
   const pad = (id: string, mapping: GamepadMappingType = "standard") => ({ id, mapping });
-  const names = (o: object, p: ReturnType<typeof pad> | null = null) => Object.values(controlNames({ ...DEFAULT_INPUT, ...o }, p)).join(", ");
+  const all = (o: object, p: ReturnType<typeof pad> | null = null) => controlNames({ ...DEFAULT_INPUT, ...o }, p), names = (...z: Parameters<typeof all>) => { const n = all(...z); return [n.reverse, n.throttle, n.brake].join(", "); };
   assert.equal(names({ keys: { ...DEFAULT_KEYS, reverse: ["KeyQ"], throttle: ["ArrowUp"], brake: ["Space"] } }), "Q, ↑, Space");
   assert.equal(names({ device: "mouse" }), "X, the left mouse button, the right mouse button");
   assert.equal(names({}, pad("Xbox Wireless Controller")), "B, RT, LT");
@@ -100,6 +114,7 @@ test("the instructions name the player's own controls", () => {
   const radio = { ...STANDARD_PAD, throttle: { index: 1, from: 0, to: 1 }, brake: { index: 1, from: 0, to: -1 } };
   assert.equal(names({ pads: { radio: { ...radio, reverse: 4 } } }, pad("radio", "")), "button 5, the throttle, the brake");
   assert.equal(names({ pads: { radio: { ...radio, reverse: -1 } } }, pad("radio", "")), "X on the keyboard, the throttle, the brake"); // it has no button for it
+  assert.deepEqual([all({}).retry, all({ keys: { ...DEFAULT_KEYS, retry: ["KeyT"] } }).retry, all({}, pad("Xbox")).retry, all({ pads: { radio: { ...radio, retry: -1 } } }, pad("radio", "")).retry], ["R", "T", "Y", "R on the keyboard"]);
 });
 test("a cue stays long enough to be read, but braking does not wait", () => {
   const b = new CueBoard(), c = cue(view({ corner }), 5, keys)!;

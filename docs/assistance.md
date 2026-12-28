@@ -38,7 +38,7 @@ Everything on screen has its own switch.
 | Off the road | Back at walking pace, 1.8 to 2.7 m/s | The AI steers back, past the beginnings of walls |
 | The assistance breaks | The game pauses, then everything is yours | The same |
 
-If the Coach breaks, the hints disappear and the game goes on. A retry starts the assistance again.
+If the Coach breaks, the hints disappear and the game goes on. A retry starts the assistance again; until then you drive by yourself, and the instructions for reverse say so.
 
 ## Records
 

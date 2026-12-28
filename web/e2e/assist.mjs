@@ -15,6 +15,35 @@ const follow = (o = {}) => p.evaluate((o) => {
     return { steer, throttle: +(a?.pedals === "you" && (a.action === "go" || a.action === "hold")), brake: +(a?.pedals === "you" && a.action === "brake"), gear: "F", ...o };
   };
 }, o);
+/** With real keys, from full speed: the R beside the speed is the gear that is in, not the one asked for. */
+const gears = async () => {
+  await now(() => { delete carGame.input.read; });
+  await p.keyboard.press("KeyR");
+  await until(() => carGame.game.newest?.phase === "countdown");
+  await driving();
+  // looks at every frame: what was asked for, what the simulation says, what is on screen
+  await now(() => {
+    const seen = (globalThis.seen = []), look = () => { const s = carGame.game.newest; if (globalThis.seen !== seen) return; if (s?.phase === "driving") seen.push([carGame.input.gear, s.gear, document.querySelector(".gear").textContent, s.v_mps]); requestAnimationFrame(look); };
+    look();
+  });
+  const shows = (r) => until((r) => document.querySelector(".gear").textContent === r, r);
+  await p.keyboard.press("KeyX");
+  await p.keyboard.down("KeyS");
+  await shows("R");
+  await p.keyboard.up("KeyS");
+  await p.keyboard.down("KeyW");
+  await until(() => carGame.game.newest.v_mps > 1);
+  await p.keyboard.up("KeyW");
+  await p.keyboard.press("KeyX");
+  await p.keyboard.down("KeyS");
+  await shows("");
+  await p.keyboard.up("KeyS");
+  const seen = await now(() => { const z = globalThis.seen; globalThis.seen = null; return z; });
+  assert.ok(seen.some(([asked, is, shown, v]) => asked === "R" && is === "F" && shown === "" && v > 2), "asked for at speed: no R yet");
+  assert.ok(seen.some(([asked, is, shown]) => asked === "F" && is === "R" && shown === "R"), "still rolling back: R stays");
+  let late = 0;
+  for (const [, is, shown] of seen) { late = (is === "R") === (shown === "R") ? 0 : late + 1; assert.ok(late < 4, "the display follows the simulation"); }
+};
 const menu = async () => { await pause(); await click("Menu", { exact: true }); await now(() => { globalThis.driveOn = true; delete carGame.input.read; }); };
 try {
   await p.goto(url);
@@ -27,6 +56,7 @@ try {
   assert.equal(await now(() => carGame.game.newest.assist), undefined);
   assert.equal(await now(() => carGame.game.prepared.assist), null);
   assert.ok(await p.locator(".assist").isHidden());
+  await gears();
   await menu();
 
   // Auto Speed: the AI has the pedals, the player the wheel, and the brake always counts
@@ -46,6 +76,7 @@ try {
   assert.equal(await now(() => carGame.game.newest.phase), "driving");
   await follow({ throttle: 0 });
   await until(() => carGame.game.newest.v_mps > 2); // the AI drives on by itself
+  await gears();
   await menu();
 
   // into reverse and out of it with real keys, one of them changed: every step is said when it is due, and whose the pedals are
@@ -101,6 +132,7 @@ try {
   await p.keyboard.up("KeyW");
   assert.ok(slow() || await now(() => carGame.game.newest.valid)); // a pause takes the lap out of the records
   await shot("help-steering");
+  await gears();
   await menu();
 
   // Coach: only what is switched on is shown, and the player does it all
@@ -115,6 +147,7 @@ try {
   assert.ok(await p.locator(".aim").isHidden());
   assert.ok(!await now(() => carGame.game.renderer.advice.visible));
   assert.ok(await p.locator(".rail .band").isVisible());
+  await gears();
   await now(() => { carGame.input.read = () => ({ steer: 1, throttle: 1, brake: 0, gear: "F" }); });
   await p.getByRole("heading", { name: "Hit a wall" }).waitFor({ timeout: 20000 });
   assert.match(await p.locator(".overlay").innerText(), /Driven with Driving Coach 60 %/);

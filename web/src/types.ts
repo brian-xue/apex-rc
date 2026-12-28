@@ -7,7 +7,7 @@ export interface CarState {
 export type Phase = "countdown" | "driving" | "suspended" | "ended";
 export interface StateMessage extends CarState {
   v: 1; type: "state"; attempt: string; phase: Phase; tick: number; ack: number; event_seq: number;
-  gap: number | null; station_m: number; sector: number; valid: boolean; wrong_way: boolean; lap: number; lap_start: number;
+  gap: number | null; gear: "F" | "R"; station_m: number; sector: number; valid: boolean; wrong_way: boolean; lap: number; lap_start: number;
   assist?: AssistView;
 }
 // driving help

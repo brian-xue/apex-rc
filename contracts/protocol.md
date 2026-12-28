@@ -34,13 +34,13 @@ To the service:
 
 From the service:
 
-- `state`, once per tick: the car (`x`, `y`, `yaw`, `delta`, `v_mps`, `slip`, …), `phase` (`countdown`, `driving`, `ended`), `tick`, `ack` (last input used), `gap` to the ghost at the same place on the road (negative: ahead) or `null`, `station_m`, `sector`, `valid`. If the client is slow, older states are dropped, never events.
+- `state`, once per tick: the car (`x`, `y`, `yaw`, `delta`, `v_mps`, `slip`, …), `phase` (`countdown`, `driving`, `ended`), `tick`, `ack` (last input used), `gap` to the ghost at the same place on the road (negative: ahead) or `null`, `gear` that is in (`F` or `R`; the one asked for waits until the car hardly moves), `station_m`, `sector`, `valid`. If the client is slow, older states are dropped, never events.
 - With driving assistance, every `state` has an `assist`, renewed every 5 ticks:
 
   | | |
   | --- | --- |
   | `steering`, `pedals` | whose they are now: `you` or `ai` |
-  | `gear` | the gear that is in, `F` or `R`. The one asked for waits until the car hardly moves |
+  | `gear` | the same as `gear` of the `state` |
   | `state` | `driving`, `off` (the road), `spin`, `lost` (looks the wrong way), `blocked` (a wall is in the way), `backwards`, `failed` (then no advice follows) |
   | `s` | place on the recommended line, metres from its start |
   | `speed`, `steer`, `pedal` | what is right here: m/s, wheel angle, -1 (full brake) to 1 (full throttle) |

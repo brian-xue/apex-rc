@@ -58,7 +58,7 @@ const warn = (text: string, detail: string): Cue => ({ kind: "warn", text, detai
 
 /** The way into reverse, back, and out of it again, one step at a time. The key only changes the gear: the throttle moves the car. */
 function reversing(a: AssistView, v: number, { mode, gear, names: n }: Driver): Cue | null {
-  const on = mode === "speed" && a.state !== "lost" ? "the AI drives on" : `hold ${n.throttle}`;
+  const failed = a.state === "failed", on = failed ? `hold ${n.throttle}. No assistance until you restart` : mode === "speed" && a.state !== "lost" ? "the AI drives on" : `hold ${n.throttle}`;
   if (gear === "R" && a.gear !== "R") return warn("Still rolling forwards", `Hold ${n.brake} until the car stands, or press ${n.reverse} to go on forwards`);
   if (gear === "R" && v < STILL) return warn("Reverse gear", `Hold ${n.throttle} to back up${a.state === "blocked" ? "" : `, or press ${n.reverse} for forwards`}`);
   if (gear === "R") return warn("Backing up", `Enough room? Hold ${n.brake}, press ${n.reverse}, then ${on}`);
@@ -74,7 +74,7 @@ export function cue(a: AssistView, v: number, d: Driver): Cue | null {
   if (a.state === "spin") return warn("Spin", mine ? `Hold ${n.brake} until the car stands` : "The AI brakes");
   const r = reversing(a, v, d);
   if (r) return r;
-  if (a.state === "failed") return warn("Assistance has stopped", "You have all the controls");
+  if (a.state === "failed") return warn("Assistance has stopped", `You have all the controls until you restart with ${n.retry}`);
   if (a.state === "blocked") return warn("Wall ahead", still ? (mine ? `${back}Press ${n.reverse}, then hold ${n.throttle} to back up` : "The AI stops") : steers ? "Steer away from it" : "Brake");
   if (a.state === "lost") return warn("Wrong way round", !mine ? "The AI stops" : steers ? `${back}Hold ${n.throttle} and steer to turn round` : "Drive slowly, the AI turns it");
   if (a.state === "off") return warn("Off the road", !mine ? "Steer back" : steers ? "Steer back slowly" : "Drive slowly, the AI steers back");

@@ -226,7 +226,7 @@ class Race:
         if self.assistant:
             view["assist"] = self.assistant.view()
         self.send(("state", json.dumps(dict(v=1, type="state", attempt=self.id, phase=self.phase, tick=self.k, ack=self.ack, event_seq=self.event_seq,
-                                            gap=None if g is None else round(g, 4), **view), separators=(",", ":"))))
+                                            gap=None if g is None else round(g, 4), gear="R" if self.controls.reverse else "F", **view), separators=(",", ":"))))
 
     def tell(self, e: dict):
         self.event_seq += 1

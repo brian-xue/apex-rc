@@ -1,5 +1,6 @@
 """Driving help: who holds what, what happens when things go wrong, and that Off and the Coach change nothing."""
 
+import json
 import math
 import statistics
 import time
@@ -197,6 +198,98 @@ def test_reverse_is_always_the_players(mode):
     step(r, Intent(brake=1.0, reverse=True), 100)
     step(r, Intent(), 5 + FINE + EVERY)
     assert r.assistant.pedals == (AI if mode == SPEED else YOU) and r.assistant.view()["gear"] == "F"  # forwards again: the AI goes on
+
+
+def stand_in_reverse(r, ticks):
+    put(r)
+    step(r, Intent(brake=1.0, reverse=True), ticks)
+    assert r.controls.reverse and r.assistant.pedals == YOU
+
+
+def until_the_ai_drives(r, want=None, most=200):
+    """-> ticks in which the car was in forward gear, one after the other, and the pedals still the player's"""
+    n = 0
+    for _ in range(most):
+        step(r, want or Intent())
+        if r.assistant.pedals == AI:
+            return n
+        n = 0 if r.controls.reverse else n + 1
+    raise AssertionError("the AI never took the pedals back")
+
+
+@pytest.mark.parametrize("handling", HANDLING)
+@pytest.mark.parametrize("ticks", [1, 5, 19, 20, 21, 60, 300])
+def test_however_long_it_stood_in_reverse_the_ai_waits(handling, ticks):
+    r = race(SPEED, handling)
+    stand_in_reverse(r, ticks)
+    assert until_the_ai_drives(r) == FINE  # 0.2 s in forward gear
+    assert (table(r)[-FINE - 1:-1, ACCEL] <= 0).all()  # until then nothing accelerates the car
+
+
+def test_every_interruption_starts_the_wait_again():
+    r = race(SPEED)
+    stand_in_reverse(r, 60)
+    step(r, Intent(), FINE - 2)
+    step(r, Intent(reverse=True))  # changed their mind for a moment
+    assert until_the_ai_drives(r) == FINE
+    step(r, Intent(), 100)
+    assert r.attempt.vehicle.state[3] > 1.0 and r.assistant.pedals == AI
+    step(r, Intent(reverse=True))  # at speed the gear stays forward, but the pedals are the player's
+    assert not r.controls.reverse and r.assistant.pedals == YOU
+    assert until_the_ai_drives(r) == FINE - 1  # the tick of the request was in forward gear, too
+    stand_in_reverse(r, 60)
+    step(r, Intent(), FINE - 5)
+    r.attempt.vehicle.state[3], r.attempt.vehicle.state[6] = 0.5, math.pi  # it rolls backwards in forward gear
+    step(r, Intent())
+    assert r.assistant.fine == 0 and r.assistant.pedals == YOU
+
+
+def test_backing_up_and_going_on_waits_too():
+    r = race(SPEED)
+    put(r)
+    step(r, Intent(throttle=1.0, reverse=True), 80)
+    n = until_the_ai_drives(r, Intent(brake=1.0))  # forwards is asked for while it still rolls back
+    v = r.attempt.vehicle.state
+    assert n >= FINE and v[3] * math.cos(v[6]) > -0.06
+    step(r, Intent(brake=1.0), 40)
+    assert v[3] < 0.05 or r.attempt.vehicle.state[3] < 0.05  # the player's brake still counts
+    step(r, Intent(), 60)
+    assert r.attempt.vehicle.state[3] > 0.5
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_the_state_tells_the_gear_that_is_in(mode):
+    """And not the one asked for. In every mode, also without assistance."""
+    sent = []
+    r = race(mode, sent=sent)
+
+    def gear(want, n=1):
+        step(r, want, n)
+        return json.loads([m for m in sent if m[0] == "state"][-1][1])["gear"]
+
+    assert gear(Intent()) == "F"
+    assert gear(Intent(brake=1.0, reverse=True), 10) == "F" and r.attempt.vehicle.state[3] > 5.0  # asked for at speed
+    assert gear(Intent(brake=1.0, reverse=True), 240) == "R"
+    assert gear(Intent(throttle=1.0, reverse=True), 60) == "R" and r.attempt.vehicle.state[3] > 0.8
+    assert gear(Intent(brake=1.0)) == "R"  # asked for forwards while it rolls back
+    assert gear(Intent(brake=1.0), 100) == "F"
+    assert gear(Intent(brake=1.0, reverse=True), 5) == "R"
+    r.restart("again")
+    r.k = 0
+    assert gear(Intent()) == "F"
+
+
+def test_a_restart_forgets_the_wait_and_the_failure():
+    r = race(SPEED)
+    stand_in_reverse(r, 60)
+    step(r, Intent(), 10)
+    r.assistant.failed, r.assistant.accel = "broken", 2.0
+    r.restart("again")
+    h = r.assistant
+    assert (h.fine, h.failed, h.accel, h.wheel, h.steering, h.pedals) == (0, None, 0.0, None, YOU, AI) and not r.controls.reverse and h.view()["state"] != "failed"
+    r.k = 0
+    step(r, Intent())
+    assert h.pedals == AI  # at the start there is nothing to wait for
 
 
 @pytest.mark.parametrize("mode", [SPEED, STEERING, COACH])

@@ -28,7 +28,7 @@ export const DEFAULT_INPUT: InputSettings = { keys: DEFAULT_KEYS, device: "auto"
 export const keyName = (code: string) => code.replace(/^Key|^Digit/, "").replace("ArrowLeft", "←").replace("ArrowRight", "→").replace("ArrowUp", "↑").replace("ArrowDown", "↓").replace("Escape", "Esc");
 
 /** What the player calls the controls that matter when the car has to go backwards, to put after "press" or "hold". */
-export interface Names { reverse: string; throttle: string; brake: string }
+export interface Names { reverse: string; throttle: string; brake: string; retry: string }
 const BUTTONS: [RegExp, string][] = [ // of a standard gamepad, in the order of the browser
   [/054c|playstation|dualshock|dualsense/i, "Cross Circle Square Triangle L1 R1 L2 R2 Share Options L3 R3"],
   [/057e|nintendo|switch|joy-con/i, "B A Y X L R ZL ZR − + L3 R3"],
@@ -36,10 +36,11 @@ const BUTTONS: [RegExp, string][] = [ // of a standard gamepad, in the order of 
 ];
 export function controlNames(s: InputSettings, pad: Pick<Gamepad, "id" | "mapping"> | null): Names {
   const key = (a: Action) => keyName(s.keys[a][0]);
-  if (!pad) return s.device === "mouse" ? { reverse: key("reverse"), throttle: "the left mouse button", brake: "the right mouse button" } : { reverse: key("reverse"), throttle: key("throttle"), brake: key("brake") };
+  if (!pad) return s.device === "mouse" ? { reverse: key("reverse"), throttle: "the left mouse button", brake: "the right mouse button", retry: key("retry") } : { reverse: key("reverse"), throttle: key("throttle"), brake: key("brake"), retry: key("retry") };
   const p = s.pads[pad.id] ?? STANDARD_PAD, names = pad.mapping === "standard" ? BUTTONS.find(([z]) => z.test(pad.id))![1].split(" ") : [];
   const pull = (z: PadProfile["throttle"], what: string) => ("button" in z && names[z.button]) || what;
-  return { reverse: p.reverse < 0 ? `${key("reverse")} on the keyboard` : names[p.reverse] ?? `button ${p.reverse + 1}`, throttle: pull(p.throttle, "the throttle"), brake: pull(p.brake, "the brake") };
+  const push = (i: number, a: Action) => (i < 0 ? `${key(a)} on the keyboard` : names[i] ?? `button ${i + 1}`);
+  return { reverse: push(p.reverse, "reverse"), retry: push(p.retry, "retry"), throttle: pull(p.throttle, "the throttle"), brake: pull(p.brake, "the brake") };
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));

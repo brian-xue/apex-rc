@@ -26,7 +26,7 @@ OFF, SPEED, STEERING, COACH = MODES = ("off", "speed", "steering", "coach")
 GUIDES = ("line", "speed", "steering", "cues", "sound")  # what the client may show
 YOU, AI = "you", "ai"
 JERK = 45.0  # [m/s^3] how fast the AI moves the pedals
-FINE = 20  # ticks in which the car has to stay drivable before the AI takes the pedals back
+FINE = 20  # ticks in which the car has to stay drivable, in forward gear, before the AI takes the pedals back
 
 
 @dataclass(frozen=True)
@@ -74,7 +74,7 @@ class Assistant:
         self.pedals = AI if self.help.mode == SPEED else YOU
         self.wheel: float | None = None  # last steering command of the AI [rad]
         self.accel = 0.0  # last pedal command of the AI [m/s^2]
-        self.fine = 0  # ticks since the car is in a state the AI can drive
+        self.fine = 0  # ticks since the car is in a state the AI can drive, in forward gear
         self.shown: dict = {}
         if a is not None:
             self.look(a)
@@ -107,10 +107,11 @@ class Assistant:
     def _auto_speed(self, want, v, slip, yaw_rate):
         z = self.advisor.advice
         drivable = z.state in ("driving", "off")
-        self.fine = self.fine + 1 if drivable else 0
+        back = want.reverse or self.controls.reverse or v * math.cos(slip) < -0.05  # asked for, in, or still rolling
+        self.fine = self.fine + 1 if drivable and not back else 0
         if want.reverse or (not drivable and v < 0.15):
             self.pedals = YOU
-        elif self.pedals == YOU and self.fine >= FINE and not self.controls.reverse:
+        elif self.pedals == YOU and self.fine >= FINE:
             self.pedals, self.accel = AI, 0.0
         if self.pedals == YOU:
             return self.controls(want, v, slip, yaw_rate)
