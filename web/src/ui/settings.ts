@@ -1,10 +1,9 @@
-import { DEFAULT_INPUT, STANDARD_PAD, padSteer, pedal, type Action, type Axis } from "../input.ts";
+import { DEFAULT_INPUT, STANDARD_PAD, keyName, padSteer, pedal, type Action, type Axis } from "../input.ts";
 import { STEPS, moved, profile, reading, wrong, type Found, type Reading } from "../learn.ts";
 import type { Settings } from "../settings.ts";
 import { choice, h } from "./dom.ts";
 
 const ACTIONS: [Action, string][] = [["left", "Steer left"], ["right", "Steer right"], ["throttle", "Throttle"], ["brake", "Brake"], ["reverse", "Reverse"], ["retry", "Retry"], ["pause", "Pause"], ["camera", "Turn camera"]];
-const keyName = (code: string) => code.replace(/^Key|^Digit/, "").replace("ArrowLeft", "←").replace("ArrowRight", "→").replace("ArrowUp", "↑").replace("ArrowDown", "↓").replace("Escape", "Esc");
 const padName = (id: string) => id.replace(/\s*\((STANDARD GAMEPAD )?.*(Vendor|vendor).*\)/, "").replace(/^[0-9a-f]{4}-[0-9a-f]{4}-/, "").trim() || "Controller";
 
 export interface SettingsActions { back(): void; changed(): void }

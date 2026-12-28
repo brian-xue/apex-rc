@@ -1,6 +1,7 @@
 // Watching a recorded lap: play, pause, jump, slow motion, and curves next to the picture. No simulation runs.
 import { byTime, profile, sectors, type Profile } from "./compare.ts";
 import { OUTCOMES, REASONS, lapTime } from "./format.ts";
+import { helpLabel } from "./help.ts";
 import type { Renderer } from "./scene.ts";
 import type { Settings } from "./settings.ts";
 import type { Trace } from "./timeline.ts";
@@ -121,7 +122,7 @@ export class Viewer {
     const other = this.p[1]?.t[this.i], valid = (m.rec.columns.flags[Math.min(m.n - 1, Math.round(this.t / 0.01))] & 1) > 0, ended = this.t >= m.duration && meta.outcome !== "finished";
     const ends = this.p[0].t, sector = s.course.splits.filter((g) => { const e = ends[Math.round((s.course.gates[g][0] / s.course.length) * N)]; return e != null && e < lapT; }).length + 1;
     this.hud.update({ time: this.t >= m.duration && meta.lap_time != null && meta.outcome === "finished" ? meta.lap_time : Math.max(0, lapT), gap: other != null && a[this.i] != null ? a[this.i]! - other : null, best: null, bestLabel: "", sector: Math.min(sector, s.course.splits.length), sectors: s.course.splits.length,
-      valid, reason: REASONS[meta.reason ?? ""] ?? "", car, ghost: s.other && over < 1 ? s.other.pose(ghostT) : null, reverse: false, lap: s.lap ?? null, note: `${s.names[0]} ${meta.outcome === "finished" ? lapTime(meta.lap_time) : ""}` });
+      valid, reason: REASONS[meta.reason ?? ""] ?? "", car, ghost: s.other && over < 1 ? s.other.pose(ghostT) : null, reverse: false, lap: s.lap ?? null, note: `${s.names[0]} ${meta.outcome === "finished" ? lapTime(meta.lap_time) : ""}`, with: helpLabel(meta.assist) });
     this.hud.say(ended ? OUTCOMES[meta.outcome] : "", "warn");
     this.charts.at(this.timed ? Math.max(0, Math.min(N, Math.round((lapT / this.seconds) * N))) : this.i);
     this.bar.value = String(this.t);

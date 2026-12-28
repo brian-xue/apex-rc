@@ -6,7 +6,7 @@ import "./style.css";
 import { Audio } from "./audio.ts";
 import { autopilot } from "./autopilot.ts";
 import { Game, type Ending } from "./game.ts";
-import { Input } from "./input.ts";
+import { Input, keyName } from "./input.ts";
 import * as net from "./net.ts";
 import { TopDown } from "./render2d/index.ts";
 import * as settings from "./settings.ts";
@@ -68,13 +68,13 @@ async function begin() {
     const mine = new Trace(await net.replay(e.saved!.replay!));
     watch({ course: game.course!, main: mine, driver: "you", other: e.trace, names: ["You", e.prepared.mode === "personal" ? "Your best before" : e.prepared.ghost_meta?.label ?? ""], compare: true }, () => show(results(e, actions)));
   };
-  const actions = { compare: (e: Ending) => { compare(e).catch((x: Error) => fail(x.message)); }, retry: () => { over = false; game.retry(); }, menu: () => { over = false; game.close(); home(); } };
+  const actions = { compare: (e: Ending) => { compare(e).catch((x: Error) => fail(x.message)); }, retryKey: () => keyName(s.input.keys.retry[0]), retry: () => { over = false; game.retry(); }, menu: () => { over = false; game.close(); home(); } };
   const menu = new Menu(cat, s, { start, records: () => { show(records.el, true); void records.open(); }, settings: () => { options.open(); show(options.el, true); }, changed: () => settings.save(s) });
   const options = new SettingsScreen(s, { back: () => { options.close(); home(); }, changed: () => { settings.save(s); audio.levels(); } });
   setInterval(() => input.panel(() => { if (game.running && !viewer.running) actions.retry(); }, () => (document.activeElement as HTMLElement | null)?.click()), 40);
   addEventListener("click", (e) => { if ((e.target as Element).closest?.("button, .choice")) audio.play("click"); });
 
-  function home() { hud.el.hidden = true; document.body.classList.remove("racing"); show(menu.el, true); void menu.refresh(); }
+  function home() { hud.el.hidden = true; document.body.classList.remove("racing"); show(menu.el, true); menu.refresh(); }
   function fail(text: string) {
     hud.el.hidden = true;
     show(h("section.panel", { role: "alert" }, h("h2", "That did not work"), h("p", text), h("div.actions", h("button.primary", { onclick: home, autofocus: true }, "Back to the menu"))));

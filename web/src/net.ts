@@ -1,5 +1,6 @@
 // The service on this computer.
-import type { Catalog, Course, Message, Order, Prepared, Recording, Result } from "./types.ts";
+import type { Conditions } from "./bests.ts";
+import type { Best, Catalog, Course, Message, Order, Prepared, Recording, Result } from "./types.ts";
 
 async function ask<T>(path: string, init?: RequestInit): Promise<T> {
   let r: Response;
@@ -18,6 +19,9 @@ async function ask<T>(path: string, init?: RequestInit): Promise<T> {
 export const catalog = () => ask<Catalog>("/v1/catalog");
 export const preview = (track: string) => ask<{ points: number[]; length: number }>(`/v1/tracks/${encodeURIComponent(track)}/preview`);
 export const results = async () => (await ask<{ results: Result[] }>("/v1/results")).results;
+/** Every personal best, however old. */
+export const bests = async () => (await ask<{ results: Result[] }>("/v1/results?bests=true")).results;
+export const best = async (c: Conditions) => (await ask<{ best: Best | null }>(`/v1/best?${new URLSearchParams(Object.entries(c).map(([k, v]) => [k, String(v)]))}`)).best;
 export const forget = (replay: string) => ask(`/v1/results/${replay}`, { method: "DELETE" });
 
 const kept = new Map<string, Promise<unknown>>(); // assets never change; the last few stay in memory

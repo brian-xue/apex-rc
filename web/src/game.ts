@@ -1,5 +1,6 @@
 // One race on screen: loads it, sends input, draws every frame. The simulation decides everything; this only shows it.
 import { REASONS, lapTime } from "./format.ts";
+import { helpLabel } from "./help.ts";
 import type { Input, Intent } from "./input.ts";
 import * as net from "./net.ts";
 import { Perf } from "./perf.ts";
@@ -58,6 +59,7 @@ export class Game {
     this.ghost = rec ? new Trace(rec) : null;
     this.renderer.load(course);
     this.hud.course(course);
+    this.hud.help.onBrake = () => this.on.onEvent("brake");
     this.attempt = p.attempt;
     this.input.clear(); // keys that were used in the menu do not drive
     this.fresh();
@@ -93,6 +95,7 @@ export class Game {
   private fresh() {
     this.timeline.reset();
     this.renderer.reset();
+    this.renderer.guide(this.prepared?.guide ?? null); // a replay in between has taken it away
     this.hud.clear();
     this.invalid = null;
     this.ending = null;
@@ -111,10 +114,7 @@ export class Game {
       this.on.onRunning();
     } else if (m.type === "saved") {
       if (this.ending && m.attempt === this.attempt) { this.ending.saved = m; this.on.onSaved(this.ending); }
-      if (m.best && this.prepared) this.prepared.best = null; // asked again below, with its splits
-      if (m.saved && m.best && m.replay && this.ending?.event.time != null && this.prepared) {
-        this.prepared.best = { lap_time: this.ending.event.time, replay: m.replay, splits: this.ending.event.splits ?? [], driven_at: "" };
-      }
+      if (m.record && this.prepared && m.attempt.split(".")[0] === this.prepared.attempt) this.prepared.best = m.record; // also when the next attempt has begun
     } else if (m.type === "event" && (m.attempt === this.attempt || m.event === "died")) this.event(m);
   }
   private event(e: EventMessage) {
@@ -163,8 +163,10 @@ export class Game {
     const tick = tl.tick(now), car = tl.at(tick), t = tick / 100, driving = newest?.phase === "driving" && !this.standing && !this.ending;
     const mode = this.prepared!.mode, ghost = this.ghost && tick >= 0 && mode !== "practice" ? this.ghost.pose(t) : null;
     const over = this.ghost ? t - this.ghost.duration : 0;
+    const help = this.prepared!.assist, view = help ? newest?.assist : undefined, counting = newest?.phase === "countdown" && !this.standing;
     this.renderer.draw({
-      now, car, driver: "you", ghost, ghostOpacity: over > 0 ? Math.max(0, 0.6 - over * 0.3) : 0.6, moving: driving || (newest?.phase === "countdown" && !this.standing), view: this.settings.view,
+      now, car, driver: "you", ghost, ghostOpacity: over > 0 ? Math.max(0, 0.6 - over * 0.3) : 0.6, moving: driving || counting, view: this.settings.view,
+      guide: view?.zones && help!.guides.includes("line") && !this.ending ? { s: view.s!, zones: view.zones, plain: view.state !== "driving" && view.state !== "off" } : null,
     });
     const end = this.ending?.event;
     const best = this.prepared!.best, target = this.ghost?.rec.meta;
@@ -172,11 +174,14 @@ export class Game {
       time: end ? (end.time ?? t) : tick < 0 ? 0 : t - (newest?.lap_start ?? 0), gap: end?.time != null && end.ghost_time != null ? end.time - end.ghost_time : newest?.gap ?? null,
       best: best?.lap_time ?? null, bestLabel: "Your best",
       sector: Math.min(newest?.sector ?? 1, this.course!.splits.length), sectors: this.course!.splits.length, valid: !this.invalid, reason: this.invalid ?? "",
-      car, ghost: over > 1 ? null : ghost, reverse: this.intent.gear === "R", lap: mode === "practice" ? newest?.lap ?? 1 : null,
+      car, ghost: over > 1 ? null : ghost, reverse: newest?.gear === "R", // the gear that is in, not the one asked for
+      lap: mode === "practice" ? newest?.lap ?? 1 : null,
       note: target ? `${mode === "personal" ? "Your best" : target.label} ${target.valid ? lapTime(target.lap_time) : "did not finish"}` : "",
+      with: helpLabel(help),
+      help: view && car && !this.ending ? { view, car, intent: this.intent, mode: help!.mode, guides: help!.guides, keys: this.settings.input.keys, names: this.input.names(), digital: { steering: this.input.source === "keyboard", pedals: this.input.source === "keyboard" || this.input.source === "mouse" }, live: driving } : null,
     });
     this.countdown(tick, newest?.wrong_way ?? false, driving);
-    this.on.onSound(car, driving, this.intent);
+    this.on.onSound(car, driving, view?.pedals === "ai" ? { ...this.intent, throttle: Math.max(0, view.ai_pedal ?? 0) } : this.intent);
     const done = performance.now();
     this.perf.frame(now, done, driving);
     if (newest && car) this.perf.shown(newest.ack, car.delta, done);

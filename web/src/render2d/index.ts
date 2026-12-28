@@ -3,7 +3,8 @@ import { Application, Container, Graphics, Sprite, Texture } from "pixi.js";
 import type { Pose } from "../timeline.ts";
 import { turn } from "../timeline.ts";
 import type { Renderer, Scene } from "../scene.ts";
-import type { CarState, Course } from "../types.ts";
+import type { CarState, Course, Guideline } from "../types.ts";
+import { GuideLine } from "./guide.ts";
 import { CAR, GHOST, PLAYER, type Paint, carShadow, carTexture, softDot, wheelTexture } from "./textures.ts";
 import { drawTrack } from "./track.ts";
 
@@ -61,6 +62,7 @@ export class TopDown implements Renderer {
   private player = new Car(PLAYER, false);
   private rival = new Car(GHOST, false); // an AI that is being watched, not raced
   private lines = new Container();
+  private advice = new GuideLine();
   private ghost = new Car(GHOST, true);
   private shadow = new Sprite(carShadow());
   private last: { wheels: number[][] } | null = null;
@@ -91,7 +93,7 @@ export class TopDown implements Renderer {
     this.shadow.width = 0.8;
     this.shadow.height = 0.5;
     this.shadow.alpha = 0.55;
-    this.world.addChild(this.track, under, this.lines, this.shadow, this.ghost, this.rival, this.player, dust, this.tops);
+    this.world.addChild(this.track, under, this.lines, this.advice, this.shadow, this.ghost, this.rival, this.player, dust, this.tops);
     this.app.stage.addChild(this.world);
   }
   static async create(parent: HTMLElement): Promise<TopDown> {
@@ -112,8 +114,10 @@ export class TopDown implements Renderer {
     this.track.addChild(below);
     this.tops.addChild(above);
     this.paths([]);
+    this.guide(null);
     this.reset();
   }
+  guide(line: Guideline | null) { this.advice.set(line); }
   paths(lines: { points: number[]; color: number }[]) {
     for (const old of this.lines.removeChildren()) old.destroy();
     for (const l of lines) {
@@ -126,6 +130,7 @@ export class TopDown implements Renderer {
   reset() {
     for (const m of this.marks) m.visible = false;
     for (const p of this.puffs) { p.life = 0; p.s.visible = false; }
+    this.advice.clear();
     this.last = null;
     this.cam.fresh = true;
     this.cam.shake = 0;
@@ -154,6 +159,7 @@ export class TopDown implements Renderer {
       const d = c ? Math.hypot(s.ghost.x - c.x, s.ghost.y - c.y) : 9;
       this.ghost.alpha = s.ghostOpacity * Math.min(1, Math.max(0.12, (d - 0.15) / 0.8)); // never hides the player's own car
     }
+    this.advice.draw(s.guide ?? null, dt);
     const follow = c ?? s.ghost;
     if (follow) this.camera(s, follow, c, dt);
     this.blow(dt);

@@ -52,9 +52,19 @@ class Event:
     def key(self) -> str:
         return key(self.identity())
 
-    def record_class(self, handling: str) -> str:
-        """Laps with the same one may be ranked against each other. The opponent does not matter."""
-        return key(dict(event=self.key, handling=handling, controls=controls.VERSION))
+    def record_class(self, handling: str, assist: dict | None = None) -> str:
+        """Laps with the same one may be ranked against each other. The opponent does not matter. ``assist``: which driving help, if any (``Help.identity``)."""
+        own = dict(event=self.key, handling=handling, controls=controls.VERSION)
+        if not assist:
+            return key(own)
+        kind = {k: v for k, v in assist.items() if k != "pace"}
+        same_help = key(dict(own, assist=kind))
+        return at_pace(same_help, assist["pace"]) if "pace" in assist else same_help
+
+
+def at_pace(record_class: str, pace: float) -> str:
+    """The part of a record class that was driven at this pace. Made from the class alone, so that old laps can be sorted, whatever version they were driven with."""
+    return key({"class": record_class, "pace": round(float(pace), 2)})
 
 
 @functools.lru_cache(maxsize=1)

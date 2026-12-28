@@ -142,6 +142,16 @@ export const wheelTexture = (ghost: boolean) => canvas(40, 22, (c) => {
   for (let x = 4; x < 38; x += 6) c.fillRect(x, 2, 2, 18);
 });
 
+/** What the recommended line is made of: an arrow, a dash and a bar across, driving direction to the right, white. Sizes in metres. */
+export const guideMarks = () => [
+  { length: 0.3, width: 0.3, texture: canvas(96, 96, (c) => {
+    c.fillStyle = "#fff";
+    c.beginPath(); c.moveTo(20, 6); c.lineTo(50, 6); c.lineTo(86, 48); c.lineTo(50, 90); c.lineTo(20, 90); c.lineTo(54, 48); c.fill();
+  }) },
+  { length: 0.26, width: 0.13, texture: canvas(96, 48, (c) => { c.fillStyle = "#fff"; c.beginPath(); c.roundRect(4, 12, 88, 24, 12); c.fill(); }) },
+  { length: 0.17, width: 0.44, texture: canvas(48, 124, (c) => { c.fillStyle = "#fff"; c.beginPath(); c.roundRect(10, 4, 28, 116, 7); c.fill(); }) },
+];
+
 export const softDot = () => canvas(64, 64, (c) => {
   const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
   g.addColorStop(0, "#fff"); g.addColorStop(0.45, "#ffffff88"); g.addColorStop(1, "#ffffff00");

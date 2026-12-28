@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import functools
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import numpy as np
 from pilot import session
@@ -83,11 +84,12 @@ def run_up(track: str, direction: str, seconds: float, dt: float, speed: float) 
     return np.array([t.ref.pose_at((s0 - speed * dt * k) % t.ref.length) for k in range(round(seconds / dt), -1, -1)], float)
 
 
-def speed_plan(t: Track, plan: dict) -> tuple[np.ndarray, np.ndarray]:
-    """Planned speed and acceleration at every point of the line."""
+def speed_plan(t: Track, plan: dict, kappa: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Planned speed and acceleration at every point of the line. ``kappa``: plan for these curvatures instead of the line's own."""
     from pilot.reference import speed_plan as make
 
-    v = make(t.ref, plan["a_lat_cap"], plan["v_cap"], plan["a_acc"], plan["a_dec"], friction_ellipse=True)
+    ref = t.ref if kappa is None else SimpleNamespace(kappa=kappa, ds=t.ref.ds, n=t.ref.n)
+    v = make(ref, plan["a_lat_cap"], plan["v_cap"], plan["a_acc"], plan["a_dec"], friction_ellipse=True)
     return v, v * np.gradient(v, t.ref.ds)
 
 

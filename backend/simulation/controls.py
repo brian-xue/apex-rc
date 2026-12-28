@@ -58,14 +58,14 @@ class Controls:
     def reset(self, steer: float = 0.0):
         self.steer, self.throttle, self.reverse = steer / STEER_MAX, 0.0, False
 
-    def __call__(self, want: Intent, speed: float, slip: float, yaw_rate: float = 0.0) -> tuple[float, float, bool]:
-        """(wheel angle, acceleration, reverse) for one tick."""
+    def __call__(self, want: Intent, speed: float, slip: float, yaw_rate: float = 0.0, wheel: float | None = None) -> tuple[float, float, bool]:
+        """(wheel angle, acceleration, reverse) for one tick. ``wheel`` [rad]: the assistant steers, the pedals are still the player's."""
         rolling_back = speed > 0.05 and abs(slip) > math.pi / 2
         if want.reverse != self.reverse and (speed < REVERSE_BELOW or (want.reverse and rolling_back)):
             self.reverse = want.reverse
-        steer, throttle, brake = want.steer, want.throttle, want.brake
+        steer, throttle, brake = want.steer if wheel is None else wheel / STEER_MAX, want.throttle, want.brake
         if self.smooth:
-            steer, throttle, brake = self._smooth(want, speed, slip, yaw_rate)
+            steer, throttle, brake = self._smooth(want, speed, slip, yaw_rate, wheel)
         if want.brake > 0.0:
             accel = -brake * self.accel_max
         elif throttle > 0.0:
@@ -74,8 +74,21 @@ class Controls:
             accel = -COAST
         return round(steer * STEER_MAX, 6), round(accel, 5), self.reverse and accel > 0.0  # rounded as they are recorded
 
-    def _smooth(self, want: Intent, speed: float, slip: float, yaw_rate: float) -> tuple[float, float, float]:
+    def _smooth(self, want: Intent, speed: float, slip: float, yaw_rate: float, wheel: float | None) -> tuple[float, float, float]:
         forward = abs(slip) < 1.2
+        if wheel is None:
+            steer = self._turn(want.steer, speed, slip, yaw_rate, forward)
+        else:
+            steer = self.steer = wheel / STEER_MAX
+        cornering = min(1.0, speed**2 * abs(math.tan(self.steer * STEER_MAX)) / self.wheelbase / self.grip) if forward else 0.0
+        spare = math.sqrt(1.0 - 0.95 * cornering**2)
+        if forward and speed > 2.0:
+            spare *= max(0.2, 1.0 - max(0.0, abs(slip) - SLIDE) / 0.2)
+        self.throttle = min(want.throttle * spare, self.throttle + 4.0 * DT) if want.throttle > 0.0 else 0.0
+        return steer, self.throttle, want.brake * max(spare, 0.25)
+
+    def _turn(self, want: float, speed: float, slip: float, yaw_rate: float, forward: bool) -> float:
+        """The steering of Simcade: ramps, less lock at speed, and a hand in a slide."""
         lock, help_ = 1.0, 0.0
         if speed > 2.0 and forward:  # the wheel angle that uses the grip, and a little more
             lock = min(1.0, (math.atan(self.wheelbase * self.grip / speed**2) + LOCK_MORE) / STEER_MAX)
@@ -85,13 +98,7 @@ class Controls:
             asked = min(max(asked, -self.grip / speed), self.grip / speed)
             if yaw_rate * (yaw_rate - asked) > 0.0:
                 help_ -= DAMP * (yaw_rate - asked) / STEER_MAX
-        target = want.steer * lock
-        fast = 7.0 if want.steer == 0.0 or target * self.steer < 0.0 else 4.0  # [1/s] back to the middle is quicker
+        target = want * lock
+        fast = 7.0 if want == 0.0 or target * self.steer < 0.0 else 4.0  # [1/s] back to the middle is quicker
         self.steer += min(max(target - self.steer, -fast * DT), fast * DT)
-        steer = min(max(self.steer + help_, -1.0), 1.0)
-        cornering = min(1.0, speed**2 * abs(math.tan(self.steer * STEER_MAX)) / self.wheelbase / self.grip) if forward else 0.0
-        spare = math.sqrt(1.0 - 0.95 * cornering**2)
-        if forward and speed > 2.0:
-            spare *= max(0.2, 1.0 - max(0.0, abs(slip) - SLIDE) / 0.2)
-        self.throttle = min(want.throttle * spare, self.throttle + 4.0 * DT) if want.throttle > 0.0 else 0.0
-        return steer, self.throttle, want.brake * max(spare, 0.25)
+        return min(max(self.steer + help_, -1.0), 1.0)
