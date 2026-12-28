@@ -1,7 +1,8 @@
-import { DEFAULT_INPUT, STANDARD_PAD, keyName, padSteer, pedal, type Action, type Axis } from "../input.ts";
+import { DEFAULT_INPUT, STANDARD_PAD, keyName, padSteer, pedal, type Action, type Axis, type Input } from "../input.ts";
 import { STEPS, moved, profile, reading, wrong, type Found, type Reading } from "../learn.ts";
 import type { Settings } from "../settings.ts";
 import { choice, h } from "./dom.ts";
+import { KeyboardSection } from "./keyboard.ts";
 
 const ACTIONS: [Action, string][] = [["left", "Steer left"], ["right", "Steer right"], ["throttle", "Throttle"], ["brake", "Brake"], ["reverse", "Reverse"], ["retry", "Retry"], ["pause", "Pause"], ["camera", "Turn camera"]];
 const padName = (id: string) => id.replace(/\s*\((STANDARD GAMEPAD )?.*(Vendor|vendor).*\)/, "").replace(/^[0-9a-f]{4}-[0-9a-f]{4}-/, "").trim() || "Controller";
@@ -16,18 +17,22 @@ export class SettingsScreen {
   private live: (() => void) | null = null;
   private seen = "";
 
-  constructor(s: Settings, act: SettingsActions) { this.s = s; this.act = act; }
+  private keyboard: KeyboardSection;
+
+  constructor(s: Settings, input: Input, act: SettingsActions) { this.s = s; this.act = act; this.keyboard = new KeyboardSection(s, input, () => this.save()); }
   open() {
+    this.keyboard.open();
     this.draw();
     const loop = () => {
       this.raf = requestAnimationFrame(loop);
       const now = this.pads().map((p) => p.id).join("|");
       if (now !== this.seen && !this.calibrating) this.draw();
       this.live?.();
+      this.keyboard.frame();
     };
     loop();
   }
-  close() { cancelAnimationFrame(this.raf); this.listening?.stop(); this.calibrating = false; }
+  close() { this.keyboard.close(); cancelAnimationFrame(this.raf); this.listening?.stop(); this.calibrating = false; }
   private pads() { return navigator.getGamepads?.().filter((p): p is Gamepad => !!p?.connected) ?? []; }
   private save(redraw = false) { this.act.changed(); if (redraw) this.draw(); }
 
@@ -45,6 +50,7 @@ export class SettingsScreen {
     this.calibrating = false;
     const s = this.s, i = s.input;
     this.seen = this.pads().map((p) => p.id).join("|");
+    this.keyboard.draw();
     this.el.replaceChildren(
       h("header", h("h1", "Settings"), h("nav", h("button.primary", { onclick: () => this.act.back(), autofocus: true }, "Done"))),
       h("section", h("h2", "Steering"), choice("Drive with", [
@@ -56,6 +62,7 @@ export class SettingsScreen {
       h("section", h("h2", "Keys"), h("div.keymap", ...ACTIONS.map(([a, name]) => h("button", { onclick: (e: Event) => this.listen(a, e.currentTarget as HTMLElement) }, h("span", name), h("b", i.keys[a].map(keyName).join("  "))))),
         h("p.hint2", { role: "status" }, "Choose an action, then press the new key."),
         h("button", { onclick: () => { i.keys = structuredClone(DEFAULT_INPUT.keys); this.save(true); } }, "Standard keys")),
+      this.keyboard.el,
       h("section", h("h2", "Sound"), this.toggle("Sound on", s.sound.on, (v) => { s.sound.on = v; }),
         this.slider("Motor", s.sound.engine, (v) => { s.sound.engine = v; }), this.slider("Tires", s.sound.tires, (v) => { s.sound.tires = v; }), this.slider("Signals", s.sound.effects, (v) => { s.sound.effects = v; })),
       h("section", h("h2", "View"), this.toggle("The camera turns with the car", s.view.rotate, (v) => { s.view.rotate = v; }), this.toggle("Less motion", s.view.reducedMotion, (v) => { s.view.reducedMotion = v; }),

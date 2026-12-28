@@ -15,7 +15,7 @@ looks the wrong way, the player's steering counts before the AI's. If the AI fai
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..simulation.controls import COAST, Controls, Intent
 from ..simulation.vehicle import DT, STEER_MAX
@@ -115,7 +115,7 @@ class Assistant:
             self.pedals, self.accel = AI, 0.0
         if self.pedals == YOU:
             return self.controls(want, v, slip, yaw_rate)
-        steer, own, _ = self.controls(Intent(want.steer, 0.0, want.brake, False), v, slip, yaw_rate)
+        steer, own, _ = self.controls(replace(want, throttle=0.0, reverse=False), v, slip, yaw_rate)
         self.accel += min(max(z.accel - self.accel, -JERK * DT), JERK * DT)
         accel = min(own, self.accel) if want.brake > 0.0 else self.accel  # a foot on the brake always counts, and the AI never drives against it
         return steer, round(accel, 5), False

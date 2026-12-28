@@ -147,6 +147,28 @@ def test_against_the_own_best(base, home, monkeypatch):
     here.close()
 
 
+def test_keyboard_settings(base):
+    """They are checked, reach the car, are kept with the lap, and do not split the records."""
+    order = dict(track="Austin", handling="simcade", opponent=dict(level="normal"))
+    for bad in (dict(steering=0.1), dict(release=3), dict(throttle="fast"), dict(brake="never"), dict(preset="magic"), dict(curve=1)):
+        assert status_of(base, "/v1/attempts", {"Content-Type": "application/json"}, json.dumps(dict(order, keyboard=bad)).encode()) == 422
+    mine, turned = dict(preset="custom", steering=0.5, release=1.2, throttle=0.8, brake="progressive", progressive=True), {}
+    for name, more in dict(before={}, mine=dict(keyboard=mine)).items():
+        seen = turned[name] = {}
+
+        def hold_left(s, seen=seen):
+            seen[s["tick"]] = s["delta"]
+            return dict(steer=1.0, throttle=1.0, brake=0, gear="F", keys="stb")
+
+        r = driven(base, dict(order, **more), drive=hold_left, timeout=40)
+        h = http(base, "/v1/results")["results"][0]
+        kept = http(base, f"/v1/assets/replays/{h['replay']}")["meta"]
+        assert kept["input"]["keyboard"] == (mine if more else dict(preset="standard", steering=1.0, release=1.0, throttle=1.0, brake="immediate", progressive=False))
+        turned[name + " class"] = r["prepared"]["record_class"]
+    assert turned["before class"] == turned["mine class"]
+    assert SHARED or 0 < turned["mine"][8] < 0.5 * turned["before"][8]
+
+
 def test_driving_help(base):
     """Settings are checked, the line comes once, every state says who has what, and laps with help are kept apart."""
     order = dict(track="Austin", handling="simcade", opponent=dict(level="normal"))

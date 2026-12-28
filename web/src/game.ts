@@ -178,7 +178,7 @@ export class Game {
       lap: mode === "practice" ? newest?.lap ?? 1 : null,
       note: target ? `${mode === "personal" ? "Your best" : target.label} ${target.valid ? lapTime(target.lap_time) : "did not finish"}` : "",
       with: helpLabel(help),
-      help: view && car && !this.ending ? { view, car, intent: this.intent, mode: help!.mode, guides: help!.guides, keys: this.settings.input.keys, names: this.input.names(), digital: { steering: this.input.source === "keyboard", pedals: this.input.source === "keyboard" || this.input.source === "mouse" }, live: driving } : null,
+      help: view && car && !this.ending ? { view, car, intent: this.intent, mode: help!.mode, guides: help!.guides, keys: this.settings.input.keys, names: this.input.names(), digital: this.input.digital(), live: driving } : null,
     });
     this.countdown(tick, newest?.wrong_way ?? false, driving);
     this.on.onSound(car, driving, view?.pedals === "ai" ? { ...this.intent, throttle: Math.max(0, view.ai_pedal ?? 0) } : this.intent);

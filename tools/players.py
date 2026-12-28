@@ -126,17 +126,18 @@ class OwnFeet:
         return (1.0, 0.0) if e > 0.3 else (0.0, 1.0) if e < -0.5 else (0.0, 0.0)
 
 
-def ride(event, help_=None, handling="simcade", steer=None, pedals=None, limit_s=300.0, power=0.5, watch=None, attempt=None):
+def ride(event, help_=None, handling="simcade", steer=None, pedals=None, limit_s=300.0, power=0.5, watch=None, attempt=None, keyboard=None):
     """One attempt through the player's controls, in this process and much faster than real time. ``help_``: a ``Help``, or ``None`` for no help.
     -> (attempt, assistant)"""
     from backend.assist.assistant import Assistant
     from backend.race.attempt import Attempt
     from backend.race.course import load
     from backend.simulation.controls import Controls, Intent
+    from backend.simulation.keyboard import STANDARD
 
     a = attempt or Attempt(load(event.track, event.direction), event)
     p = a.vehicle.params(1.0)
-    controls = Controls(handling, p["a_max"], event.grip, p["lf"] + p["lr"], power)
+    controls = Controls(handling, p["a_max"], event.grip, p["lf"] + p["lr"], power, keyboard or STANDARD)
     controls.reset(float(a.vehicle.state[2]))
     h = Assistant.at(event, help_, controls) if help_ else None
     if h:
@@ -144,7 +145,7 @@ def ride(event, help_=None, handling="simcade", steer=None, pedals=None, limit_s
     end = a.t + limit_s
     while a.outcome is None and a.t < end:
         throttle, brake = pedals(a, h) if pedals else (0.0, 0.0)
-        want = Intent(steer(a, h) if steer else 0.0, throttle, brake, False)
+        want = Intent(steer(a, h) if steer else 0.0, throttle, brake, False, "stb" if keyboard or getattr(steer, "keys", None) else "")
         if h:
             a.tick(*h.drive(want, a))
         else:

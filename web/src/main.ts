@@ -70,7 +70,7 @@ async function begin() {
   };
   const actions = { compare: (e: Ending) => { compare(e).catch((x: Error) => fail(x.message)); }, retryKey: () => keyName(s.input.keys.retry[0]), retry: () => { over = false; game.retry(); }, menu: () => { over = false; game.close(); home(); } };
   const menu = new Menu(cat, s, { start, records: () => { show(records.el, true); void records.open(); }, settings: () => { options.open(); show(options.el, true); }, changed: () => settings.save(s) });
-  const options = new SettingsScreen(s, { back: () => { options.close(); home(); }, changed: () => { settings.save(s); audio.levels(); } });
+  const options = new SettingsScreen(s, input, { back: () => { options.close(); home(); }, changed: () => { settings.save(s); audio.levels(); } });
   setInterval(() => input.panel(() => { if (game.running && !viewer.running) actions.retry(); }, () => (document.activeElement as HTMLElement | null)?.click()), 40);
   addEventListener("click", (e) => { if ((e.target as Element).closest?.("button, .choice")) audio.play("click"); });
 

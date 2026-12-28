@@ -34,6 +34,7 @@ class Race:
         from ..race.event import Event
         from ..race.recording import ArrivalTimes, unpack
         from .controls import Controls
+        from .keyboard import Keyboard
         from .vehicle import DT
 
         self.send, self.mode, self.handling = send, order["mode"], order["handling"]
@@ -63,7 +64,8 @@ class Race:
         self.arrivals = ArrivalTimes(table) if table is not None else None
         self.attempt = Attempt(c, e, endless=self.mode == "practice")
         p = self.attempt.vehicle.params(1.0)
-        self.controls = Controls(self.handling, p["a_max"], e.grip, p["lf"] + p["lr"], order["power"])
+        keyboard = Keyboard(**order.get("keyboard") or {})
+        self.controls = Controls(self.handling, p["a_max"], e.grip, p["lf"] + p["lr"], order["power"], keyboard)
         self.assistant = None
         if (order.get("assist") or {}).get("mode", "off") != "off":
             from ..assist.assistant import Assistant, Help
@@ -73,7 +75,7 @@ class Race:
             self.assistant.reset(self.attempt)
         self.run_up = lines.run_up(e.track, e.direction, COUNTDOWN_S, DT, self.attempt.start.state[3])
         self.dt = DT
-        self.input_profile = dict(device=order.get("device", ""), power=order["power"])
+        self.input_profile = dict(device=order.get("device", ""), power=order["power"], keyboard=keyboard.described())
         self.phase = "ready"  # countdown, driving, suspended, ended
         self.ranked = True
         self.pending, self.held, self.ack, self.heard = [], None, 0, 0.0
@@ -139,6 +141,7 @@ class Race:
 
     def resume(self):
         if self.phase == "suspended":
+            self.controls.let_go()
             self.phase, self.go, self.heard = "driving", perf_counter() + RESUME_S - self.k * self.dt, perf_counter() + RESUME_S
             self.tell(dict(event="resumed", tick=self.k, wait=RESUME_S))
         elif self.phase == "ready":
@@ -179,7 +182,7 @@ class Race:
 
         a = self.attempt
         if self.pending:
-            now, self.held = strongest(self.pending), self.pending[-1]
+            now, self.held = strongest(self.pending, self.held), self.pending[-1]
             self.pending = []
         else:
             now = self.held or Intent()

@@ -56,8 +56,10 @@ export type Handling = "simulation" | "simcade";
 export interface DriverSpec {
   controller: string; seed: number | null; line: string; v_cap: number; a_acc: number; a_dec: number; a_lat: number; weights?: Record<string, number>;
 }
+/** What the keys do. 1 is the standard. */
+export interface KeyboardOrder { preset: "beginner" | "smooth" | "standard" | "aggressive" | "custom"; steering: number; release: number; throttle: number; brake: "immediate" | "progressive"; progressive: boolean }
 export interface Order {
-  mode: Mode; track: string; direction: string; grip: number; handling: Handling; power?: number; device?: string; assist?: Assist;
+  mode: Mode; track: string; direction: string; grip: number; handling: Handling; power?: number; device?: string; keyboard?: KeyboardOrder; assist?: Assist;
   opponent?: { level?: string; driver?: DriverSpec; replay?: string };
 }
 export interface Prepared {

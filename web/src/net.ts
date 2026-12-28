@@ -62,7 +62,7 @@ export class Live {
     this.ws.onclose = (e) => onClose(e.reason || "The connection to the simulation was lost.");
   }
   /** Returns the sequence number, or 0 when the input was not sent. A full buffer means the service is not reading: newer inputs will do. */
-  input(attempt: string, i: { steer: number; throttle: number; brake: number; gear: "F" | "R" }): number {
+  input(attempt: string, i: { steer: number; throttle: number; brake: number; gear: "F" | "R"; keys?: string }): number {
     if (this.ws.readyState !== WebSocket.OPEN || this.ws.bufferedAmount > 4096) return 0;
     this.ws.send(JSON.stringify({ v: 1, type: "input", attempt, seq: ++this.seq, ...i }));
     return this.seq;

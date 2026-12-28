@@ -11,7 +11,7 @@ export const WHO: Record<Hands, string> = { you: "You", ai: "AI" };
 
 export interface HelpData {
   view: AssistView; car: CarState; intent: Intent; mode: HelpMode; guides: Guide[]; keys: Keys; names: Names;
-  digital: { steering: boolean; pedals: boolean }; // keys, not sticks
+  digital: { steering: boolean; throttle: boolean; brake: boolean }; // keys, not sticks
   live: boolean; // driving, not counting down
 }
 
@@ -69,7 +69,7 @@ export class HelpPanel {
     this.el.hidden = !d;
     if (!d) { this.cue.hidden = this.aim.hidden = true; return; }
     const { view: a, car, intent, guides, keys, digital } = d, on = (g: Guide) => guides.includes(g), v = car.v_mps, drivable = a.state === "driving" || a.state === "off";
-    const name = (k: "left" | "right" | "throttle" | "brake") => ((k === "left" || k === "right" ? digital.steering : digital.pedals) ? keyName(keys[k][0]) : "");
+    const name = (k: "left" | "right" | "throttle" | "brake") => ((k === "left" || k === "right" ? digital.steering : digital[k]) ? keyName(keys[k][0]) : "");
     // the wheel
     const mine = a.steering === "you", hint = mine && on("steering") && a.steer !== undefined && v > 0.3;
     const key = this.key.next(now, hint ? a.steer! : car.delta, car.delta, v);
@@ -86,7 +86,7 @@ export class HelpPanel {
     const own = a.pedals === "you", p = own ? (intent.brake > 0 ? -intent.brake : intent.throttle) : intent.brake > 0 ? Math.min(-intent.brake, a.ai_pedal ?? 0) : a.ai_pedal ?? 0;
     const tells = own && on("speed") && a.action !== undefined && drivable;
     const act = !own && intent.brake > 0 ? 1 : !tells || !d.live ? 0 : a.action === "brake" ? 1 : a.action === "go" ? -1 : a.action === "hold" ? -2 : 0;
-    this.feet.set(a.pedals, own ? [name("brake"), name("throttle")] : [name("brake"), ""], digital.pedals ? act : 0);
+    this.feet.set(a.pedals, own ? [name("brake"), name("throttle")] : [name("brake"), ""], (act > 0 ? digital.brake : digital.throttle) ? act : 0);
     this.stop.style.width = `${Math.max(0, -p) * 50}%`;
     this.gas.style.width = `${Math.max(0, p) * 50}%`;
     this.want.hidden = !tells;
