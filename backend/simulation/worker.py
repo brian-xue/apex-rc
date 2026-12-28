@@ -182,7 +182,7 @@ class Race:
 
         a = self.attempt
         if self.pending:
-            now, self.held = strongest(self.pending), self.pending[-1]
+            now, self.held = strongest(self.pending, self.held), self.pending[-1]
             self.pending = []
         else:
             now = self.held or Intent()

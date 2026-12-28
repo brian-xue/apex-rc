@@ -57,8 +57,9 @@ class Keyboard:
         return (BUILD if smooth else SERVO) * self.steering * (FIRST + (LAST - FIRST) * min(1.0, held * DT / GROW))
 
     def ramps(self, smooth: bool) -> bool:
-        """Is there a ramp from the middle that every tap has to begin anew? Not for the standard."""
-        return self.progressive or (not smooth and self.steering < 1.0)
+        """Is there a ramp from the middle that every tap has to begin anew? The quick way back ends there, so that it never adds to a tap to the other
+        side. Only the standard goes on through the middle, as it always did."""
+        return self.progressive or (self.steering != 1.0 or self.release != 1.0 if smooth else self.steering < 1.0)
 
     def throttle_rate(self, smooth: bool) -> float:
         if smooth:

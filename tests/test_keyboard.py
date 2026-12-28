@@ -9,7 +9,7 @@ import pytest
 from backend.simulation.controls import COAST, Controls, Intent, strongest
 from backend.simulation.keyboard import PRESETS, STANDARD, Keyboard
 from backend.simulation.vehicle import DT, STEER_MAX
-from tools.measure_keys import FIXTURE, fixture, lock, ramp
+from tools.measure_keys import FIXTURE, fixture, lock, ramp, timed
 
 BOTH = pytest.mark.parametrize("handling", ["simcade", "simulation"])
 SLOWEST = Keyboard("custom", 0.2, 0.5, 0.2, "progressive", True)
@@ -130,7 +130,8 @@ def test_values_out_of_range_are_refused(wrong):
 
 def test_the_page_has_todays_numbers():
     """If this fails after a change on purpose: python -m tools.measure_keys --fixture, then npm test."""
-    assert json.loads(FIXTURE.read_text())["cases"] == fixture()
+    known = json.loads(FIXTURE.read_text())
+    assert known["cases"] == fixture() and known["timed"] == timed()
 
 
 def test_the_assistance_with_other_keys():

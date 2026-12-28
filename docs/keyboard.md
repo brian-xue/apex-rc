@@ -29,10 +29,11 @@ All speeds are in full steering (24°) or full pedal per second, counted in the 
 
 - 7.64 is the speed of the steering servo. So 100 % in Simulation is the direct connection it always was.
 - Full steering and full power are always reached, only later.
-- **The other key** never waits for a low sensitivity: the wheels come back at least as fast as with *Standard*. Past the middle the chosen build-up begins, already at the speed that belongs to how long that key is down.
+- **The other key** never waits for a low sensitivity: the wheels come back at least as fast as with *Standard*. The quick way back ends in the middle. From there the chosen build-up begins, already at the speed that belongs to how long that key is down. So a tap never steers further because the wheels came from the other side. Only *Standard* carries on through the middle for the rest of that one tick, as it always did.
 - Simcade gives less steering at speed. When the car gets faster, that limit still applies at once, with any setting.
 - There is one ramp, the one Simcade always had. Nothing is smoothed twice.
-- Pause, restart and a lost window let go of the keys. A key that is still held starts anew.
+- A press counts for the ticks between the key going down and going up, at any frame rate. The page sends every change at once and repeats what is held; the repeats do not count as pressed. A tap that is over before a tick has seen it counts for one tick.
+- Pause, restart and a lost window let go of the keys. A key that is still held starts anew, the throttle as well. The wheels stay where they were, and so does a trigger or stick.
 
 **Why this curve.** The speed of the steering grows in a straight line while the key is held, so the angle grows with the square of the time. Three things decided it. The first tick already moves the wheels, so nothing is added to the delay. After 0.25 s the angle is where the even ramp has it, so a sensitivity means the same with and without the curve. And there is no step in it that could surprise you. A power of the held time alone would start from zero and feel like a delay. A curve over the angle, as sticks have, would make every return and every second tap depend on where the wheels are.
 
@@ -113,12 +114,13 @@ The settings are kept with every recording. They do not split the records: a lap
 - No person has judged these presets yet. The made-up players react to the car, but they cannot say what feels right.
 - The preview shows a car that rolls straight on at one speed on a dry road. The help in a slide depends on the car's motion and is missing there.
 - Settings apply from the next race on, not to one that is paused.
+- The simulation counts from when a key arrives, not from when it was pressed. On one computer that is the same. Over a network, uneven delays would make presses longer or shorter by as much as they differ.
 - How long a key is held depends on keyboard and browser, too: some keyboards report only every 8 ms or so.
 
 ## Try it without a person
 
 ```bash
-uv run pytest tests/test_keyboard.py
+uv run pytest tests/test_keyboard.py tests/test_key_timing.py
 uv run python -m tools.measure_keys --even                  # the tables, also for even ramps
 uv run python -m tools.measure_keys --plots docs/images     # the pictures
 uv run python -m tools.measure_keys --austin 10 --handling simcade --even

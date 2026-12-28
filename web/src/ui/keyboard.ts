@@ -1,6 +1,6 @@
 // The keyboard part of the settings: presets, sliders, and a car that shows at once what the keys do.
 import { keyName, type Action, type Input } from "../input.ts";
-import { DT, LIMITS, Response, STANDARD, STEER_MAX, change, choose, type Preset, type Raw, type Values } from "../keyboard.ts";
+import { DT, LIMITS, Response, STANDARD, STEER_MAX, Trial, change, choose, type Preset, type Values } from "../keyboard.ts";
 import { CAR, PLAYER, carTexture, wheelTexture } from "../render2d/textures.ts";
 import type { Settings } from "../settings.ts";
 import { choice, h, prepareCanvas } from "./dom.ts";
@@ -62,15 +62,16 @@ class Preview {
   private speed = "8";
   private r: Response;
   private past: number[][] = [];
-  private at = 0; private raw: Raw = { steer: 0, throttle: 0, brake: 0 }; private tapped: Raw | null = null; // tapped: gone again before a tick has seen it
+  private trial: Trial;
 
-  constructor(s: Settings, input: Input) { this.s = s; this.input = input; this.r = new Response(s.input.keyboard, s.handling, 8); }
+  constructor(s: Settings, input: Input) { this.s = s; this.input = input; this.r = new Response(s.input.keyboard, s.handling, 8);
+    this.trial = new Trial(() => this.input.pressed(), (raw) => { this.r.tick(raw); this.past.push([raw.steer, this.r.steer, this.r.wheel / STEER_MAX]); });
+  }
   open() {
     this.r = new Response(this.s.input.keyboard, this.s.handling, +this.speed);
     this.past = [];
-    this.raw = { steer: 0, throttle: 0, brake: 0 };
-    this.at = performance.now();
     this.input.clear();
+    this.trial.open(performance.now());
     addEventListener("keydown", this.key);
     addEventListener("keyup", this.key);
   }
@@ -81,19 +82,9 @@ class Preview {
     this.advance();
   };
   private advance() {
-    const now = performance.now(), k = this.s.input.keyboard;
-    if (now - this.at > 300) this.at = now - 300;
-    Object.assign(this.r, { k, handling: this.s.handling, speed: +this.speed });
-    for (; now - this.at >= DT * 1000; this.at += DT * 1000) {
-      const raw = this.tapped ?? this.raw;
-      this.tapped = null;
-      this.r.tick(raw);
-      this.past.push([raw.steer, this.r.steer, this.r.wheel / STEER_MAX]);
-    }
+    Object.assign(this.r, { k: this.s.input.keyboard, handling: this.s.handling, speed: +this.speed });
+    this.trial.advance(performance.now());
     if (this.past.length > SHOWN / DT) this.past.splice(0, this.past.length - SHOWN / DT);
-    const next = this.input.pressed(), old = this.tapped ?? this.raw;
-    if (next.steer !== old.steer || next.throttle !== old.throttle || next.brake !== old.brake) this.tapped = { steer: Math.abs(next.steer) >= Math.abs(old.steer) ? next.steer : old.steer, throttle: Math.max(next.throttle, old.throttle), brake: Math.max(next.brake, old.brake) };
-    this.raw = next;
   }
 
   draw() {
@@ -112,7 +103,7 @@ class Preview {
   }
   frame() {
     this.advance();
-    const r = this.r, raw = this.raw, b = this.bars;
+    const r = this.r, raw = this.input.pressed(), b = this.bars;
     if (!b.key) return;
     const both = (id: string, v: number, text: string) => { b[id].bar.style.left = `${50 - Math.max(0, v) * 50}%`; b[id].bar.style.width = `${Math.abs(v) * 50}%`; b[id].text.textContent = text; };
     both("key", raw.steer, raw.steer > 0 ? "left" : raw.steer < 0 ? "right" : "");

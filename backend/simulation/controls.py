@@ -46,9 +46,22 @@ class Intent:
         return cls(number("steer", -1.0), number("throttle", 0.0), number("brake", 0.0), m.get("gear") == "R", "".join(k for k in "stb" if k in str(m.get("keys", ""))))
 
 
-def strongest(intents: list[Intent]) -> Intent:
-    """A key that was pressed and released between two ticks still counts for one."""
-    steer, throttle, brake = max(intents, key=lambda i: abs(i.steer)), max(intents, key=lambda i: i.throttle), max(intents, key=lambda i: i.brake)
+def strongest(intents: list[Intent], held: Intent | None = None) -> Intent:
+    """What counts for this tick, from all that has arrived since the last one. ``held``: how things stood then.
+
+    The newest, but a key that was pressed and released in between still counts for one tick. Only changes count as pressed: the page also repeats
+    what is held, and such a repeat, followed by the release, must not make the press a tick longer."""
+
+    def one(name: str) -> Intent:
+        last, most = getattr(held or Intent(), name), None
+        for i in intents:
+            v = getattr(i, name)
+            if v != last and (most is None or abs(v) > abs(getattr(most, name))):
+                most = i
+            last = v
+        return most or intents[-1]
+
+    steer, throttle, brake = one("steer"), one("throttle"), one("brake")
     keys = "".join(k for k, i in zip("stb", (steer, throttle, brake)) if k in i.keys)
     return Intent(steer.steer, throttle.throttle, brake.brake, intents[-1].reverse, keys)
 
@@ -66,8 +79,9 @@ class Controls:
         self.let_go()
 
     def let_go(self):
-        """No key is down, as far as the next tick is concerned: a key that is still held starts anew."""
+        """No key is down, as far as the next tick is concerned: a key that is still held starts anew. The wheels stay where they are."""
         self.side, self.held, self.brake = 0, 0, 0.0  # side: of the key that is down
+        self.anew = True  # the throttle, too, if it is a key: a trigger is where it is
 
     def __call__(self, want: Intent, speed: float, slip: float, yaw_rate: float = 0.0, wheel: float | None = None) -> tuple[float, float, bool]:
         """(wheel angle, acceleration, reverse) for one tick. ``wheel`` [rad]: the assistant steers, the pedals are still the player's."""
@@ -76,6 +90,9 @@ class Controls:
             self.reverse = want.reverse
         side = 0 if wheel is not None or "s" not in want.keys else int(want.steer > 0.0) - int(want.steer < 0.0)
         self.side, self.held = side, self.held + 1 if side == self.side else 0
+        if self.anew and "t" in want.keys:
+            self.throttle = 0.0
+        self.anew = False
         self.brake = self.keyboard.braked(want.brake, self.brake) if "b" in want.keys else want.brake
         if self.smooth:
             steer, throttle, brake = self._smooth(want, speed, slip, yaw_rate, wheel)

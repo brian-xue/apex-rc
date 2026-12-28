@@ -43,6 +43,37 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 
 export interface Raw { steer: number; throttle: number; brake: number }
 
+const NONE: Raw = { steer: 0, throttle: 0, brake: 0 };
+
+/** What a tick gets from all that the keys did since the last one: how they stand now, and a tap that was over before the tick still counts for it.
+ * The same as ``strongest`` in the simulation. */
+export class Ticks {
+  private last = NONE; private tapped: Partial<Raw> = {};
+  put(now: Raw) {
+    for (const k of ["steer", "throttle", "brake"] as const) if (now[k] !== this.last[k] && Math.abs(now[k]) > Math.abs(this.tapped[k] ?? 0)) this.tapped[k] = now[k];
+    this.last = { ...now };
+  }
+  next(): Raw {
+    const raw = { ...this.last, ...this.tapped };
+    this.tapped = {};
+    return raw;
+  }
+}
+
+/** The keys, tried without a race: runs ``each`` for every tick until now, whenever a key moves or a picture is drawn. */
+export class Trial {
+  private ticks = new Ticks(); private at = 0;
+  private read: () => Raw; private each: (raw: Raw) => void;
+  constructor(read: () => Raw, each: (raw: Raw) => void) { this.read = read; this.each = each; }
+  open(now: number) { this.ticks = new Ticks(); this.at = now; }
+  /** ``now``: [ms]. First the ticks that were due before this change, then the change. */
+  advance(now: number) {
+    if (now - this.at > 300) this.at = now - 300;
+    for (; now - this.at >= DT * 1000; this.at += DT * 1000) this.each(this.ticks.next());
+    this.ticks.put(this.read());
+  }
+}
+
 /** Keys to steering and pedals, tick by tick, for a car that rolls straight on at one speed on a dry road. */
 export class Response {
   steer = 0; throttle = 0; brake = 0; wheel = 0; // the first three as shares, the wheel in rad
@@ -75,7 +106,7 @@ export class Response {
   }
   private turned(target: number, smooth: boolean): number {
     const most = this.rate(target, smooth) * DT, d = target - this.steer;
-    if (target * this.steer < 0 && most > Math.abs(this.steer) && (this.k.progressive || (!smooth && this.k.steering < 1))) return 0;
+    if (target * this.steer < 0 && most > Math.abs(this.steer) && (this.k.progressive || (smooth ? this.k.steering !== 1 || this.k.release !== 1 : this.k.steering < 1))) return 0; // the quick way back ends in the middle
     return Math.abs(d) <= most ? target : this.steer + clamp(d, -most, most);
   }
   private rate(target: number, smooth: boolean): number {

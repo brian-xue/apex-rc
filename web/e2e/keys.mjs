@@ -124,7 +124,31 @@ try {
   await p.getByRole("button", { name: "Reset to standard" }).click();
   assert.deepEqual(await kept(), { preset: "standard", steering: 1, release: 1, throttle: 1, brake: "immediate", progressive: false, own: null });
   await shot("standard");
-  console.log(`preview, presets, sliders, focus, storage and driving work; a tap of 80 ms: ${standard}° standard, ${smooth}° smooth; problems:`, problems.length ? problems : "none");
+
+  // the Coach with a gamepad that only lies there, then with its stick, then with keys again
+  await p.evaluate(() => {
+    globalThis.fake = { id: "Xbox Wireless Controller (STANDARD GAMEPAD)", index: 0, connected: true, mapping: "standard", axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ value: 0, pressed: false })) };
+    navigator.getGamepads = () => [fake, null, null, null];
+  });
+  await p.getByRole("button", { name: "Done" }).click();
+  await p.locator('[data-k="help"] label', { hasText: "Driving Coach" }).click();
+  await p.getByRole("button", { name: "Start practice" }).click();
+  await p.waitForFunction(() => carGame.game.newest?.phase === "driving", null, { timeout: 60000 });
+  const hints = (want) => p.waitForFunction((want) => [...document.querySelectorAll(".assist .hand kbd")].map((k) => k.textContent).join(",") === want, want, { timeout: 5000 });
+  await p.keyboard.down("s");
+  await hints("A,D,S,W");
+  await shot("coach-idle-gamepad");
+  await p.evaluate(() => { fake.axes = [0.5, 0, 0, 0]; });
+  await hints(",,S,W");
+  await p.keyboard.up("s");
+  await p.evaluate(() => { fake.axes = [0, 0, 0, 0]; fake.buttons[6] = { value: 1, pressed: true }; });
+  await hints(",,,");
+  await p.keyboard.down("s");
+  await p.evaluate(() => { fake.buttons[6] = { value: 0, pressed: false }; });
+  await p.keyboard.press("a");
+  await hints("A,D,S,W");
+  await p.keyboard.up("s");
+  console.log(`preview, presets, sliders, focus, storage, driving and hints work; a tap of 80 ms: ${standard}° standard, ${smooth}° smooth; problems:`, problems.length ? problems : "none");
   assert.equal(problems.length, 0);
 } catch (e) {
   await shot("failed");

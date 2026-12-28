@@ -67,7 +67,7 @@ export class Input {
   get source(): string { return this.settings.device === "mouse" ? "mouse" : this.settings.device === "auto" && this.padId ? this.padId.slice(0, 120) : "keyboard"; }
   private mouse = { x: 0, throttle: 0, brake: 0, seen: false };
   private gear: "F" | "R" = "F";
-  private keyed = { s: true, t: true, b: true }; // what moved each of them last: a key, or something with a way of its own
+  private keyed: { s?: boolean; t?: boolean; b?: boolean } = {}; // what moved each of them last: a key, or something with a way of its own. Empty: nothing yet
   private byKeys = false; // a gamepad is there, but the keyboard was used last
   private padId: string | null = null;
   private padIsNeutral = false;
@@ -95,14 +95,24 @@ export class Input {
   }
   clear() {
     this.down.clear();
-    this.keyed = { s: true, t: true, b: true };
+    this.keyed = {};
     this.mouse.throttle = this.mouse.brake = 0;
   }
   start() {
     this.gear = "F";
     this.enabled = true;
   }
-  names(): Names { return controlNames(this.settings, this.byKeys ? null : this.pad()); }
+  /** Which keys are worth showing: what the player uses for each of them, or, before anything was used for it, for the rest. The keys work beside the mouse, too. */
+  digital() {
+    const mouse = this.settings.device === "mouse", other = mouse || this.byKeys || !this.pad(), { s, t, b } = this.keyed;
+    return { steering: !mouse && (s ?? other), throttle: mouse || (t ?? b ?? other), brake: mouse || (b ?? t ?? other) };
+  }
+  names(): Names {
+    const pad = this.pad(), keys = controlNames(this.settings, null);
+    if (!pad) return keys;
+    const by = this.digital(), its = controlNames(this.settings, pad), rest = this.byKeys ? keys : its;
+    return { reverse: rest.reverse, retry: rest.retry, throttle: (by.throttle ? keys : its).throttle, brake: (by.brake ? keys : its).brake };
+  }
   private button(e: PointerEvent, v: number) {
     if (v && (!this.enabled || this.settings.device !== "mouse" || (e.target as HTMLElement).closest?.("button"))) return; // a release always counts
     if (e.button === 0) this.mouse.throttle = v;
@@ -170,7 +180,7 @@ export class Input {
       this.press(pad, p.retry, () => this.onAction("retry"));
       this.press(pad, p.pause, () => this.onAction("pause"));
     }
-    return { ...k, keys: `${by.s ? "s" : ""}${by.t ? "t" : ""}${by.b ? "b" : ""}` };
+    return { ...k, keys: `${by.s === false ? "" : "s"}${by.t === false ? "" : "t"}${by.b === false ? "" : "b"}` };
   }
   /** While a panel is open: retry, or press the button in focus. */
   panel(retry: () => void, ok: () => void) {

@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from backend.simulation.controls import Controls, Intent
+from backend.simulation.controls import Controls, Intent, strongest
 from backend.simulation.keyboard import PRESETS, Keyboard
 from backend.simulation.vehicle import DT, STEER_MAX, Vehicle
 
@@ -168,6 +168,29 @@ def plots(folder: Path):
     finish(fig, "keyboard-austin.png", "The same four taps on the start straight of Austin, 8 m/s")
 
 
+def timed() -> list[dict]:
+    """Keys going down and up at odd moments, some within one tick, and the steering that the simulation makes of them, tick by tick."""
+    g, out = np.random.default_rng(5), []
+    for k in (*PRESETS.values(), Keyboard("custom", 0.2, 2.0)):
+        t, events, down = 20.0, [], set()
+        for _ in range(40):
+            t += float(g.choice([1.3, 3.1, 7.9, 12.7, 31.3, 53.9, 104.9])) + round(float(g.random()), 2)
+            code = str(g.choice(["KeyA", "KeyD", "KeyW", "KeyS"]))
+            events.append([round(t, 2), code, int(code not in down)])
+            down ^= {code}
+        c, held, down, rows, waiting = Controls("simcade", 9.51, 1.0, 0.33, keyboard=k), Intent(), set(), [], list(events)
+        for n in range(1, round(t / 10) + 30):
+            new = []
+            while waiting and waiting[0][0] < n * 10:
+                down ^= {waiting.pop(0)[1]}
+                new.append(Intent(float("KeyA" in down) - float("KeyD" in down), float("KeyW" in down), float("KeyS" in down), keys="stb"))
+            now, held = (strongest(new, held), new[-1]) if new else (held, held)
+            steer, *_ = c(now, 8.0, 0.0)
+            rows.append([round(steer, 5), round(c.throttle, 5), now.steer])
+        out.append(dict(keyboard=k.described(), speed=8.0, events=events, rows=rows))
+    return out
+
+
 def when(hit: np.ndarray) -> float:
     """[ms] until the first tick of these is over"""
     return float(np.argmax(hit) + 1) * DT * 1000 if hit.any() else math.nan
@@ -227,7 +250,7 @@ def main():
     p.add_argument("--fixture", action="store_true", help="only write the numbers that the tests of the page compare with")
     a = p.parse_args()
     if a.fixture:
-        FIXTURE.write_text(json.dumps(dict(script=SCRIPT, every=3, cases=fixture()), separators=(",", ":")) + "\n")
+        FIXTURE.write_text(json.dumps(dict(script=SCRIPT, every=3, cases=fixture(), timed=timed()), separators=(",", ":")) + "\n")
         return
     keyboards = {**PRESETS, **(CONSTANT if a.even else {})}
     if a.austin:

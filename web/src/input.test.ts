@@ -103,3 +103,40 @@ test("left and right at once is neither, and the last one left counts", () => {
   send("blur", {});
   assert.equal(i.read().steer, 0);
 });
+test("the hints follow what is used for each of steering, throttle and brake", () => {
+  const pad = { id: "Xbox Wireless Controller", index: 0, connected: true, mapping: "standard", axes: [0, 0], buttons: Array.from({ length: 16 }, () => ({ value: 0, pressed: false })) };
+  let pads: object[] = [pad];
+  Object.defineProperty(globalThis, "navigator", { value: { getGamepads: () => pads }, configurable: true });
+  const keys = { ...DEFAULT_INPUT.keys, throttle: ["KeyI"], brake: ["KeyK"], reverse: ["KeyQ"] }, i = new Input({ ...DEFAULT_INPUT, keys });
+  i.start();
+  const now = () => { i.read(); const d = i.digital(), n = i.names(); return [d.steering, d.throttle, d.brake, n.throttle, n.brake].join(" "); };
+  assert.equal(now(), "false false false RT LT"); // nothing used yet: the gamepad is there for a reason
+  press("KeyI");
+  assert.equal(now(), "true true true I K"); // keys, with a gamepad that only lies there
+  release("KeyI");
+  assert.equal(now(), "true true true I K");
+  pad.axes[0] = 0.8;
+  assert.equal(now(), "false true true I K"); // steering with the stick, pedals still keys
+  press("KeyI");
+  assert.equal(now(), "false true true I K");
+  assert.equal(i.names().reverse, "B");
+  release("KeyI");
+  pad.axes[0] = 0;
+  pad.buttons[6].value = 1;
+  assert.equal(now(), "false true false I LT");
+  pad.buttons[6].value = 0;
+  pad.buttons[7].value = 1;
+  assert.equal(now(), "false false false RT LT"); // all of it with the gamepad
+  pad.buttons[7].value = 0;
+  press("KeyA");
+  press("KeyK");
+  press("KeyI");
+  assert.equal(now(), "true true true I K"); // and back
+  for (const k of ["KeyA", "KeyK", "KeyI"]) release(k);
+  pads = [];
+  send("gamepaddisconnected", { gamepad: pad });
+  assert.equal(now(), "true true true I K");
+  Object.defineProperty(globalThis, "navigator", { value: {}, configurable: true });
+  const m = new Input({ ...DEFAULT_INPUT, device: "mouse" });
+  assert.deepEqual(m.digital(), { steering: false, throttle: true, brake: true });
+});

@@ -28,7 +28,7 @@ To the service:
 {"v": 1, "type": "input", "attempt": "a7", "seq": 92, "steer": 0.24, "throttle": 0.32, "brake": 0, "gear": "F", "keys": "st"}
 ```
 
-`steer` is -1 (right) to 1 (left), the pedals are 0 to 1, `gear` is `F` or `R`. `keys` names what comes from keys, not from an axis: `s` steering, `t` throttle, `b` brake. Only that follows the `keyboard` settings; without `keys`, nothing does. The newest input counts; a key pressed and released between two ticks still counts for one tick. Inputs of an old attempt or with an old `seq` are ignored. After 150 ms without input the run is suspended.
+`steer` is -1 (right) to 1 (left), the pedals are 0 to 1, `gear` is `F` or `R`. `keys` names what comes from keys, not from an axis: `s` steering, `t` throttle, `b` brake. Only that follows the `keyboard` settings; without `keys`, nothing does. The newest input counts; a key pressed and released between two ticks still counts for one tick. Only changes count as pressed: send each one at once, and repeat what is held at least every 100 ms. A repeat never makes a press longer. Inputs of an old attempt or with an old `seq` are ignored. After 150 ms without input the run is suspended.
 
 `{"type": "start"}`, `{"type": "restart", "key": "r1"}`, `{"type": "suspend", "reason": "focus"}`, `{"type": "resume"}`, `{"type": "leave"}`. The same `key` twice is one restart.
 
