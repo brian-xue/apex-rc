@@ -1,6 +1,8 @@
 // From devices to intent: steer -1 (right) to 1 (left), throttle and brake 0 to 1. Calibration happens here and only here.
+import { STANDARD, type Keyboard } from "./keyboard.ts";
 
-export interface Intent { steer: number; throttle: number; brake: number; gear: "F" | "R" }
+/** ``keys``: which of steering, throttle and brake come from keys ("s", "t", "b"). Only for them the keyboard settings count. */
+export interface Intent { steer: number; throttle: number; brake: number; gear: "F" | "R"; keys?: string }
 export interface Axis { index: number; from: number; to: number } // axis value at 0 and at full effect
 export interface PadProfile {
   steer: { index: number; left: number; center: number; right: number };
@@ -12,7 +14,7 @@ export interface PadProfile {
 export type Action = "left" | "right" | "throttle" | "brake" | "reverse" | "retry" | "pause" | "camera";
 export type Keys = Record<Action, string[]>;
 export interface InputSettings {
-  keys: Keys; device: "auto" | "keyboard" | "mouse"; mouseSpan: number; pads: Record<string, PadProfile>;
+  keys: Keys; device: "auto" | "keyboard" | "mouse"; mouseSpan: number; pads: Record<string, PadProfile>; keyboard: Keyboard;
 }
 
 export const DEFAULT_KEYS: Keys = {
@@ -22,7 +24,7 @@ export const DEFAULT_KEYS: Keys = {
 export const STANDARD_PAD: PadProfile = {
   steer: { index: 0, left: -1, center: 0, right: 1 }, throttle: { button: 7 }, brake: { button: 6 }, deadZone: 0.06, curve: 1.6, reverse: 1, retry: 3, pause: 9, // B, Y, menu
 };
-export const DEFAULT_INPUT: InputSettings = { keys: DEFAULT_KEYS, device: "auto", mouseSpan: 0.5, pads: {} };
+export const DEFAULT_INPUT: InputSettings = { keys: DEFAULT_KEYS, device: "auto", mouseSpan: 0.5, pads: {}, keyboard: STANDARD };
 
 /** What a key is called on screen. */
 export const keyName = (code: string) => code.replace(/^Key|^Digit/, "").replace("ArrowLeft", "←").replace("ArrowRight", "→").replace("ArrowUp", "↑").replace("ArrowDown", "↓").replace("Escape", "Esc");
@@ -65,6 +67,7 @@ export class Input {
   get source(): string { return this.settings.device === "mouse" ? "mouse" : this.settings.device === "auto" && this.padId ? this.padId.slice(0, 120) : "keyboard"; }
   private mouse = { x: 0, throttle: 0, brake: 0, seen: false };
   private gear: "F" | "R" = "F";
+  private keyed = { s: true, t: true, b: true }; // what moved each of them last: a key, or something with a way of its own
   private byKeys = false; // a gamepad is there, but the keyboard was used last
   private padId: string | null = null;
   private padIsNeutral = false;
@@ -92,6 +95,7 @@ export class Input {
   }
   clear() {
     this.down.clear();
+    this.keyed = { s: true, t: true, b: true };
     this.mouse.throttle = this.mouse.brake = 0;
   }
   start() {
@@ -132,12 +136,19 @@ export class Input {
     const all = navigator.getGamepads?.().filter((p): p is Gamepad => !!p?.connected) ?? [];
     return all.find((p) => this.settings.pads[p.id]) ?? all.find((p) => p.mapping === "standard") ?? null;
   }
+  /** The driving keys alone, also while a panel is open. */
+  pressed() { return { steer: this.held("left") - this.held("right"), throttle: this.held("throttle"), brake: this.held("brake") }; }
   read(): Intent {
     const k: Intent = {
-      steer: this.held("left") - this.held("right"), throttle: this.held("throttle"), brake: this.held("brake"), gear: this.gear,
+      ...this.pressed(), gear: this.gear,
     };
+    const by = this.keyed; // an axis at rest changes nothing: a controller that only lies there leaves the keys alone
+    if (this.held("left") || this.held("right")) by.s = true;
+    if (k.throttle) by.t = true; else if (this.mouse.throttle) by.t = false;
+    if (k.brake) by.b = true; else if (this.mouse.brake) by.b = false;
     if (this.settings.device === "mouse" && this.mouse.seen) {
       k.steer = clamp(-(this.mouse.x - 0.5) / (this.settings.mouseSpan / 2), -1, 1);
+      by.s = false;
       k.throttle = Math.max(k.throttle, this.mouse.throttle);
       k.brake = Math.max(k.brake, this.mouse.brake);
     }
@@ -149,7 +160,9 @@ export class Input {
       if (!this.padIsNeutral) this.padIsNeutral = Math.abs(steer) < 0.3 && t < 0.2 && b < 0.2; // a new device first has to be at rest
       if (this.padIsNeutral) {
         if (steer || t || b) this.byKeys = false;
-        if (!k.steer) k.steer = steer;
+        if (!k.steer && steer) { k.steer = steer; by.s = false; }
+        if (!k.throttle && t) by.t = false;
+        if (!k.brake && b) by.b = false;
         k.throttle = Math.max(k.throttle, t);
         k.brake = Math.max(k.brake, b);
       }
@@ -157,7 +170,7 @@ export class Input {
       this.press(pad, p.retry, () => this.onAction("retry"));
       this.press(pad, p.pause, () => this.onAction("pause"));
     }
-    return k;
+    return { ...k, keys: `${by.s ? "s" : ""}${by.t ? "t" : ""}${by.b ? "b" : ""}` };
   }
   /** While a panel is open: retry, or press the button in focus. */
   panel(retry: () => void, ok: () => void) {

@@ -3,6 +3,7 @@ import { lapTime, trackName } from "../format.ts";
 import { GUIDES, HELP, helpLabel } from "../help.ts";
 import { keyName, type Action } from "../input.ts";
 import * as net from "../net.ts";
+import { ordered } from "../keyboard.ts";
 import type { Settings } from "../settings.ts";
 import type { Best, Catalog, Hands, HelpMode, Level, Mode, Order } from "../types.ts";
 import { choice, h } from "./dom.ts";
@@ -47,7 +48,7 @@ export class Menu {
 
   order(): Order | null {
     const s = this.s, help = this.help, assist = { mode: help, pace: s.help.pace, guides: HELP[help].guides.filter((g) => s.help.guides[g]) };
-    const base = { track: s.track, direction: s.direction, grip: s.grip, handling: s.handling, power: s.power, ...(help !== "off" ? { assist } : {}) };
+    const base = { track: s.track, direction: s.direction, grip: s.grip, handling: s.handling, power: s.power, keyboard: ordered(s.input.keyboard), ...(help !== "off" ? { assist } : {}) };
     if (s.mode === "practice") return { mode: "practice", ...base };
     if (s.opponent === "best" && s.mode === "race") return this.best ? { mode: "personal", ...base } : null;
     if (s.opponent === "custom" && s.custom) return { mode: s.mode, ...base, opponent: { driver: s.custom } };

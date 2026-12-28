@@ -46,6 +46,8 @@ A full pedal asks for 50 % of the grip. Settings let you raise that, but braking
 
 The pace goes from 50 to 100 %, every hint on screen has a switch, and laps with assistance have their own records, with Auto Speed for every pace. [More about it](docs/assistance.md), with measurements.
 
+**Keyboard handling.** If the car reacts too strongly to your keys, choose *Smooth* under Settings, Keyboard handling, and try it right there: a tap then steers about a third as far, and holding the key still gives full steering. [What each setting does](docs/keyboard.md), with measurements.
+
 ## Modes
 
 - **Race**: one timed lap against an AI, or against your own best lap under the same conditions.

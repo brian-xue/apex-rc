@@ -19,3 +19,9 @@ test("what is not saved takes its standard value, and the standard is never chan
   assert.equal(saved(null).help.guides.cues, true);
   assert.equal(DEFAULTS.help.pace, 0.6);
 });
+test("settings from before the keyboard handling keep their keys and start with Standard", () => {
+  const s = saved({ input: { keys: { left: ["KeyJ"] }, device: "keyboard", mouseSpan: 0.4, pads: {} } });
+  assert.deepEqual([s.input.keys.left, s.input.keys.right, s.input.device, s.input.mouseSpan], [["KeyJ"], DEFAULTS.input.keys.right, "keyboard", 0.4]);
+  assert.deepEqual(s.input.keyboard, DEFAULTS.input.keyboard);
+  assert.equal(s.input.keyboard.preset, "standard");
+});

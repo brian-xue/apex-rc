@@ -11,7 +11,7 @@ try {
   await click("Start race");
   await driving();
   await p.waitForFunction(() => carGame.game.newest.station_m > 30, null, { timeout: 40000 }); // walls on both sides until 41 m
-  await p.evaluate(() => { const i = carGame.input, r = i.read; i.read = () => ({ steer: 1, throttle: 1, brake: 0, gear: "F" }); globalThis.back = () => { i.read = r; }; });
+  await p.evaluate(() => { const i = carGame.input, r = i.read; i.read = () => ({ steer: 1, throttle: 1, brake: 0, gear: "F", keys: "stb" }); globalThis.back = () => { i.read = r; }; });
   await p.getByRole("heading", { name: "Hit a wall" }).waitFor({ timeout: 20000 });
   await click("Compare laps");
   await p.locator(".charts figure").first().waitFor();
@@ -104,14 +104,14 @@ try {
   await p.keyboard.down("KeyW");
   await restart();
   await p.waitForFunction(() => carGame.game.newest.tick > 100, null, { timeout: 20000 }); // with the wheels turned, the wall comes after 70
-  assert.deepEqual(await p.evaluate(() => carGame.input.read()), { steer: 0, throttle: 1, brake: 0, gear: "F" });
+  assert.deepEqual(await p.evaluate(() => carGame.input.read()), { steer: 0, throttle: 1, brake: 0, gear: "F", keys: "stb" });
   await p.keyboard.down("KeyD");
   await pause();
   await p.keyboard.up("KeyD");
   await p.keyboard.up("KeyW");
   await click("Drive on");
   await p.waitForFunction(() => carGame.input.enabled);
-  assert.deepEqual(await p.evaluate(() => carGame.input.read()), { steer: 0, throttle: 0, brake: 0, gear: "F" });
+  assert.deepEqual(await p.evaluate(() => carGame.input.read()), { steer: 0, throttle: 0, brake: 0, gear: "F", keys: "stb" });
   assert.deepEqual(problems, [], "errors in the page");
   console.log("the whole loop works; problems: none", slow());
 } catch (e) {

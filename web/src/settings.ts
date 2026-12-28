@@ -1,4 +1,5 @@
 // What the player chose, kept in this browser.
+import { restored } from "./keyboard.ts";
 import { DEFAULT_INPUT, type InputSettings } from "./input.ts";
 import type { DriverSpec, Guide, Handling, HelpMode, Mode } from "./types.ts";
 
@@ -21,7 +22,7 @@ const KEY = "car-game.settings.1";
 export function load(): Settings {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    return { ...DEFAULTS, ...s, help: { ...DEFAULTS.help, ...s.help, guides: { ...DEFAULTS.help.guides, ...s.help?.guides } }, view: { ...DEFAULTS.view, ...s.view }, sound: { ...DEFAULTS.sound, ...s.sound }, input: { ...DEFAULT_INPUT, ...s.input, keys: { ...DEFAULT_INPUT.keys, ...s.input?.keys } } };
+    return { ...DEFAULTS, ...s, help: { ...DEFAULTS.help, ...s.help, guides: { ...DEFAULTS.help.guides, ...s.help?.guides } }, view: { ...DEFAULTS.view, ...s.view }, sound: { ...DEFAULTS.sound, ...s.sound }, input: { ...DEFAULT_INPUT, ...s.input, keys: { ...DEFAULT_INPUT.keys, ...s.input?.keys }, keyboard: restored(s.input?.keyboard) } };
   } catch {
     return structuredClone(DEFAULTS);
   }
