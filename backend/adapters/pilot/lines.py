@@ -81,7 +81,10 @@ def run_up(track: str, direction: str, seconds: float, dt: float, speed: float) 
     """Where a car would come from that reaches the start line at ``speed``: poses (x, y, yaw), one per ``dt``, the last one at the start."""
     t = track_of(track, direction, "L0")
     s0 = float(t.ref.project(*start_state(track, direction, 1.0).state[:2])[0])
-    return np.array([t.ref.pose_at((s0 - speed * dt * k) % t.ref.length) for k in range(round(seconds / dt), -1, -1)], float)
+    r, s = t.ref, (s0 - speed * dt * np.arange(round(seconds / dt), -1, -1)) % t.ref.length
+    line = (np.r_[r.x, r.x[0]], np.r_[r.y, r.y[0]], np.unwrap(np.r_[r.psi, r.psi[0]]))  # pose_at knows only its points, 0.1 m apart: the car would jump from one to the next
+    x, y, yaw = (np.interp(s, np.r_[r.s, r.length], z) for z in line)
+    return np.stack([x, y, yaw % (2 * np.pi)], axis=1)
 
 
 def speed_plan(t: Track, plan: dict, kappa: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:

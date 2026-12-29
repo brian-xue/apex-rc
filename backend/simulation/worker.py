@@ -170,14 +170,14 @@ class Race:
     def tick(self):
         if self.phase == "countdown":
             if self.k < 0:
+                self.k += 1  # as in the race: at the beginning of a tick, the page is told where the car is at its end. Else the picture would skip 10 ms at GO
+                if self.k == 0:
+                    return self.publish(self.attempt.view())  # the shared state at GO
                 x, y, yaw = self.run_up[self.k - 1].tolist()
-                self.publish(dict(x=round(x, 4), y=round(y, 4), yaw=round(yaw, 5), delta=0.0, v_mps=round(self.attempt.start.state[3], 3), slip=0.0,
-                                  yaw_rate=0.0, accel=0.0, slip_front=0.0, slip_rear=0.0, under=[0] * 4, tires_in=4, station_m=0.0, sector=1, valid=True,
-                                  wrong_way=False, lap=1, lap_start=0.0))
-                self.k += 1
-                return
+                return self.publish(dict(x=round(x, 4), y=round(y, 4), yaw=round(yaw, 5), delta=0.0, v_mps=round(self.attempt.start.state[3], 3), slip=0.0,
+                                         yaw_rate=0.0, accel=0.0, slip_front=0.0, slip_rear=0.0, under=[0] * 4, tires_in=4, station_m=0.0, sector=1, valid=True,
+                                         wrong_way=False, lap=1, lap_start=0.0))
             self.phase, self.heard = "driving", max(self.heard, perf_counter())
-            self.publish(self.attempt.view())  # tick 0: the shared state at GO
         from .controls import Intent, strongest
 
         a = self.attempt

@@ -82,7 +82,7 @@ def test_off_is_the_game_as_it_was():
     assert r.described()["record_class"] == key(dict(event=r.event.key, handling="simcade", controls=controls_module.VERSION))
     step(r, Intent(throttle=1.0), 5)
     states = [m[1] for m in sent if m[0] == "state"]
-    assert len(states) == 6 and not any("assist" in s for s in states)
+    assert len(states) == 5 and not any("assist" in s for s in states)  # tick 0 is told in the countdown, and here is none
 
 
 @pytest.mark.parametrize("handling", HANDLING)

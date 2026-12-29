@@ -1,5 +1,6 @@
 """From a key going down to the ticks it counts for. The page sends every change at once and repeats what is held; the repeats must not count."""
 
+import json
 import math
 
 import numpy as np
@@ -19,6 +20,21 @@ def race(keyboard=STANDARD, handling="simcade", mode=OFF):
     r = Race(dict(attempt="p", mode="practice", track="Austin", direction="forward", grip=1.0, handling=handling, power=0.5, keyboard=keyboard.described(), assist=dict(mode=mode, pace=0.6)), lambda m: None)
     r.start(0.0)
     return r
+
+
+def test_the_page_hears_as_early_in_the_countdown_as_after_go(monkeypatch):
+    """Else its clock is set anew at GO, and the picture skips."""
+    r, clock, told = race(), [0.0], []
+    monkeypatch.setattr(worker, "perf_counter", lambda: clock[0])
+    r.send = lambda m: told.append((clock[0], json.loads(m[1]))) if m[0] == "state" else None
+    r.start(0.2)
+    while r.due is not None and len(told) < 40:
+        clock[0] = r.due
+        r.heard = clock[0]
+        r.turn()
+    assert [s["tick"] for _, s in told] == list(range(-19, 21))
+    assert [s["phase"] for _, s in told] == ["countdown"] * 20 + ["driving"] * 20
+    assert [t - s["tick"] * 0.01 for t, s in told] == pytest.approx([told[0][0] + 0.19] * 40)
 
 
 def page(changes, fps, until, phase=0.0):

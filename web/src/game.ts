@@ -6,7 +6,7 @@ import * as net from "./net.ts";
 import { Perf } from "./perf.ts";
 import type { Renderer } from "./scene.ts";
 import type { Settings } from "./settings.ts";
-import { Timeline, Trace } from "./timeline.ts";
+import { FrameClock, Timeline, Trace } from "./timeline.ts";
 import type { CarState, Course, EventMessage, Message, Order, Prepared, SavedMessage } from "./types.ts";
 import type { Hud } from "./ui/hud.ts";
 
@@ -28,6 +28,8 @@ export class Game {
   course: Course | null = null;
   ghost: Trace | null = null;
   private timeline = new Timeline();
+  private clock = new FrameClock();
+  private drawn = -Infinity; // the tick of the last picture
   private live: net.Live | null = null;
   private attempt = "";
   private invalid: string | null = null;
@@ -69,8 +71,8 @@ export class Game {
     this.input.onEdge = () => this.send(true);
     this.input.onLost = (what) => this.suspend(what);
     this.timer = window.setInterval(() => this.send(false), 8);
-    const loop = () => { this.raf = requestAnimationFrame(loop); this.frame(); };
-    loop();
+    const loop = (t: number) => { this.raf = requestAnimationFrame(loop); this.frame(this.clock.next(t)); };
+    loop(performance.now());
     this.on.onRunning();
   }
   close() {
@@ -94,6 +96,7 @@ export class Game {
 
   private fresh() {
     this.timeline.reset();
+    this.drawn = -Infinity;
     this.renderer.reset();
     this.renderer.guide(this.prepared?.guide ?? null); // a replay in between has taken it away
     this.hud.clear();
@@ -156,11 +159,13 @@ export class Game {
     this.lastSent = now;
   }
 
-  private frame() {
+  /** ``now``: the time to draw for. */
+  private frame(now: number) {
     if (this.hidden) return;
-    const now = performance.now(), newest = this.timeline.newest, tl = this.timeline;
+    const began = performance.now(), newest = this.timeline.newest, tl = this.timeline;
     this.send(false);
-    const tick = tl.tick(now), car = tl.at(tick), t = tick / 100, driving = newest?.phase === "driving" && !this.standing && !this.ending;
+    if (newest) this.drawn = Math.max(this.drawn, tl.tick(now)); // after a pause, the timeline may ask for a time a few ms before the last picture: the car would step back
+    const tick = newest ? this.drawn : 0, car = tl.at(tick), t = tick / 100, driving = newest?.phase === "driving" && !this.standing && !this.ending;
     const mode = this.prepared!.mode, ghost = this.ghost && tick >= 0 && mode !== "practice" ? this.ghost.pose(t) : null;
     const over = this.ghost ? t - this.ghost.duration : 0;
     const help = this.prepared!.assist, view = help ? newest?.assist : undefined, counting = newest?.phase === "countdown" && !this.standing;
@@ -183,7 +188,7 @@ export class Game {
     this.countdown(tick, newest?.wrong_way ?? false, driving);
     this.on.onSound(car, driving, view?.pedals === "ai" ? { ...this.intent, throttle: Math.max(0, view.ai_pedal ?? 0) } : this.intent);
     const done = performance.now();
-    this.perf.frame(now, done, driving);
+    this.perf.frame(began, done, driving);
     if (newest && car) this.perf.shown(newest.ack, car.delta, done);
   }
   private countdown(tick: number, wrongWay: boolean, driving: boolean) {

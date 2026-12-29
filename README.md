@@ -113,7 +113,10 @@ node e2e/drive.mjs lap                         # with the game running: drives C
 node e2e/loop.mjs                              # clicks through every mode and screen, without network
 node e2e/assist.mjs                            # every kind of driving assistance, from the menu to the records
 node e2e/devices.mjs                           # settings, calibration and driving with a made-up transmitter
+node e2e/jitter.mjs out.json --v 20            # does the picture move evenly? In a visible window; uv run python -m tools.jitter reads the file
 ```
+
+Pictures are drawn by a clock that keeps the pace of the display. [Why that matters at speed](docs/jitter.md), with measurements.
 
 Every pull request runs lint, all tests, the client build, `loop.mjs` and `assist.mjs` on GitHub (`.github/workflows/ci.yml`). GitHub's Macs are shared and sometimes too slow for real time, so a pause for that reason is no failure there. Frame times, delays and the 44 layouts are not part of it: check them on a real Mac.
 
