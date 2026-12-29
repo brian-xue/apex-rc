@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { STANDARD_PAD, padSteer, pedal, shaped } from "./input.ts";
 import { gap, lapTime } from "./format.ts";
-import { BEHIND_MS, Timeline, Trace, turn } from "./timeline.ts";
+import { BEHIND_MS, FrameClock, Timeline, Trace, turn } from "./timeline.ts";
 import type { Recording, StateMessage } from "./types.ts";
 
 const state = (tick: number, x: number, yaw = 0) => ({ type: "state", tick, x, y: 0, yaw, delta: 0, v_mps: 8, phase: "driving" }) as unknown as StateMessage;
@@ -25,6 +25,31 @@ test("heading turns the short way round", () => {
   const t = new Timeline();
   t.add(state(0, 0, 6.2), 0); t.add(state(1, 1, 0.1), 10);
   assert.ok(Math.abs(t.at(0.5)!.yaw - 6.2916) < 1e-3);
+});
+/** Frame times as Chrome on a Mac gives them: even on the display, up to 1 ms off in the page. -> the clock's error against the display after a second, [ms] from picture to picture */
+function errors(shown: number[]) {
+  const c = new FrameClock(), out = shown.map((t, i) => c.next(t + [0, 0, -0.9, 0.9, 0, 0.3, -0.6][i % 7]) - t);
+  return { out, late: Math.max(...out.slice(60).map(Math.abs)), rough: Math.max(...out.slice(60).map((e, i) => Math.abs(e - out[59 + i]))) };
+}
+const at = (hz: number, n: number, from = 1000) => Array.from({ length: n }, (_, i) => from + (i * 1000) / hz);
+test("pictures are drawn for even times, whatever the browser says", () => {
+  for (const hz of [30, 60, 75, 120, 144]) {
+    const { late, rough } = errors(at(hz, 600));
+    assert.ok(rough < 0.15 && late < 0.5, `${hz} Hz: ${rough}, ${late}`);
+  }
+});
+test("a picture that was left out moves the clock two steps, a break starts it anew", () => {
+  const { rough } = errors(at(60, 600).filter((_, i) => i % 97));
+  assert.ok(rough < 0.15, `${rough}`);
+  const c = new FrameClock();
+  for (const t of at(60, 100)) c.next(t);
+  assert.equal(c.next(9000), 9000);
+});
+test("the clock follows a display that changes its pace", () => {
+  for (const [a, b] of [[60, 120], [120, 60], [60, 50]]) {
+    const first = at(a, 200), { out } = errors([...first, ...at(b, 400, first[199] + 1000 / b)]);
+    assert.ok(out.slice(205).every((e) => Math.abs(e) < 1000 / b / 2) && out.slice(400).every((e) => Math.abs(e) < 0.5), `${a} to ${b} Hz`);
+  }
 });
 test("a recording is sampled between ticks and holds its ends", () => {
   const c = { x: [0, 1, 2], y: [0, 0, 0], yaw: [0, 0, 0], steer: [0, 0, 0] };

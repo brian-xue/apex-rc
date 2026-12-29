@@ -4,7 +4,7 @@ import { OUTCOMES, REASONS, lapTime } from "./format.ts";
 import { helpLabel } from "./help.ts";
 import type { Renderer } from "./scene.ts";
 import type { Settings } from "./settings.ts";
-import type { Trace } from "./timeline.ts";
+import { FrameClock, type Trace } from "./timeline.ts";
 import type { CarState, Course } from "./types.ts";
 import { COLORS, Charts } from "./ui/charts.ts";
 import { h } from "./ui/dom.ts";
@@ -26,7 +26,7 @@ export class Viewer {
   private timed = false; private seconds = 1;
   readonly el = h("div.viewer", this.side, h("div.controls", this.play, this.bar, this.clock, this.rate, this.more, h("button.primary", { onclick: () => this.done() }, "Close")));
   private show!: Show; private p: Profile[] = [];
-  private t = 0; private k = 2; private playing = true; private then = 0; private raf = 0; private wide = false; private i = 0;
+  private t = 0; private k = 2; private playing = true; private then = 0; private pictures = new FrameClock(); private raf = 0; private wide = false; private i = 0;
   running = false;
   private done: () => void = () => {};
 
@@ -69,8 +69,8 @@ export class Viewer {
     this.then = performance.now();
     this.split(s.compare);
     this.go(0);
-    const loop = () => { this.raf = requestAnimationFrame(loop); this.frame(); };
-    loop();
+    const loop = (t: number) => { this.raf = requestAnimationFrame(loop); this.frame(this.pictures.next(t)); };
+    loop(performance.now());
   }
   /** Against the place on the road, or against time. */
   private curves() {
@@ -107,8 +107,8 @@ export class Viewer {
     if (Math.abs(to - this.t) > 0.3) this.renderer.reset();
     this.t = to;
   }
-  private frame() {
-    const now = performance.now(), s = this.show, m = s.main, from = s.from ?? 0;
+  private frame(now: number) {
+    const s = this.show, m = s.main, from = s.from ?? 0;
     if (this.playing) {
       this.t = Math.min(m.duration, this.t + Math.min(0.1, (now - this.then) / 1000) * RATES[this.k]);
       if (this.t >= m.duration) this.toggle();

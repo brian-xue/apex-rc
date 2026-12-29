@@ -71,17 +71,17 @@ test("the same keys at the same moments: preview and simulation agree tick by ti
 async function sent(presses: [number, string, number][], fps: number, until: number, first: number) {
   const nothing: unknown = new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => 0 : nothing), set: () => true, apply: () => nothing });
   const out: [number, Raw & { seq: number }][] = [], timers: [number, () => void][] = [];
-  let picture = () => {};
+  let picture = (_: number) => {};
   class Socket { static OPEN = 1; readyState = 1; bufferedAmount = 0; onopen = null; onmessage = null; onclose = null; send(s: string) { const m = JSON.parse(s); if (m.type === "input") out.push([clock, m]); } close() {} }
   Object.assign(globalThis, {
-    WebSocket: Socket, location: { origin: "http://here" }, requestAnimationFrame: (f: () => void) => { picture = f; return 1; }, cancelAnimationFrame: () => {}, clearInterval: () => {},
+    WebSocket: Socket, location: { origin: "http://here" }, requestAnimationFrame: (f: (t: number) => void) => { picture = f; return 1; }, cancelAnimationFrame: () => {}, clearInterval: () => {},
     window: { setInterval: (f: () => void, ms: number) => timers.push([ms, f]), setTimeout: () => 0 },
     fetch: async (path: string) => ({ ok: true, json: async () => (path === "/v1/attempts" ? { attempt: "a" } : path.startsWith("/v1/attempts/") ? { status: "ready", attempt: "a", mode: "practice", course: "c", ghost: null, assist: null, best: null } : { splits: [1, 2, 3], center: [] }) }),
   });
   clock = 0;
   const input = new Input({ ...DEFAULT_INPUT }), game = new Game(nothing as Renderer, nothing as Hud, input, structuredClone(DEFAULTS), nothing as Listener);
   await game.open({ mode: "practice" } as Parameters<Game["open"]>[0], () => {}, () => true);
-  run([...presses.map(([t, code, down]): At => [t, () => key(code, down)]), ...every(1000 / fps, first, until, () => picture()), ...timers.flatMap(([ms, f]) => every(ms, 3, until, f))]);
+  run([...presses.map(([t, code, down]): At => [t, () => key(code, down)]), ...every(1000 / fps, first, until, () => picture(clock)), ...timers.flatMap(([ms, f]) => every(ms, 3, until, f))]);
   game.close();
   return out;
 }
