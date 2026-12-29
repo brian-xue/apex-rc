@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..adapters.pilot import lines
-from ..adapters.pilot.drivers import CONTROLLERS, MPC_WEIGHTS, DriverSpec, own_controllers, policies
+from ..adapters.pilot.drivers import CONTROLLERS, MPC_WEIGHTS, DriverSpec, backends, own_controllers, policies
 from ..assist import advisor, assistant
 from ..race import levels
 from ..race.event import GRIPS, HANDLING, software
@@ -19,4 +19,4 @@ def catalog() -> dict:
                 assist=dict(modes=list(assistant.MODES), guides=list(assistant.GUIDES), pace=list(advisor.PACE)), controllers={**CONTROLLERS, **own_controllers()},
                 policies={str(k): v for k, v in policies().items()}, driver_defaults=dict(DriverSpec().__dict__), mpc_weights=MPC_WEIGHTS,
                 materials=[m.name for m in surfaces.MATERIALS], car=dict(length=0.58, width=0.31),
-                versions=dict(software(), physics=vehicle.VERSION, surfaces=surfaces.VERSION, assist=advisor.VERSION))
+                versions=dict(software(), **backends(), physics=vehicle.VERSION, surfaces=surfaces.VERSION, assist=advisor.VERSION))

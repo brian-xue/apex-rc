@@ -16,6 +16,7 @@ import numpy as np
 from pilot import checkpoints
 from pilot.control import SLIP_MPC, SLIP_RL, Observation, ReferenceData, make_controller
 
+from ...backends import backends
 from ...paths import data_dir
 from . import lines
 from .plant import CONFIG, STEER_MAX
@@ -23,6 +24,16 @@ from .plant import CONFIG, STEER_MAX
 CONTROLLERS = {SLIP_MPC: "SlipMPC", SLIP_RL: "SlipMPC with learned steering"}
 MPC_WEIGHTS = {k: float(CONFIG["mpc"][k]) for k in ("q_y", "q_psi", "r_du", "q_terminal")}
 EVERY = round(CONFIG["mpc"]["Ts"] / CONFIG["dt"])  # physics ticks per decision
+
+
+def warm_up():
+    """What the first AI lap would otherwise wait for: loads the solver and, for ``equality``, compiles it. Once per installation that takes a second."""
+    from pilot import fastmpc  # noqa: F401
+
+    if backends()["mpc"] == "equality":
+        from pilot import riccati
+
+        riccati.ready()
 
 
 @dataclass(frozen=True)
@@ -85,8 +96,14 @@ def _own_controller(controller: str, cfg: dict):
     return module.make(cfg)
 
 
+def backends_of(spec: DriverSpec) -> dict[str, str]:
+    """The backends that this driver uses."""
+    b = backends()
+    return b if spec.controller == SLIP_RL else {"mpc": b["mpc"]}
+
+
 def code_digest(spec: DriverSpec) -> str | None:
-    """Changes when the policy or the player's own code does: then the ghost is another one."""
+    """Changes when the policy, as a file of its backend, or the player's own code does: then the ghost is another one."""
     if spec.controller.startswith(OWN):
         return hashlib.sha256(_own_file(spec.controller).read_bytes()).hexdigest()
     return None if spec.seed is None else policy_digest(spec.seed)
@@ -101,22 +118,28 @@ class Driver(Protocol):
 
 
 def policy_dir():
+    """The archives of Stable-Baselines3. The NumPy files are in vendor/racing."""
     return data_dir() / "policies"
+
+
+def _find(seed: int):
+    return checkpoints.find(seed, backend="numpy") if backends()["policy"] == "numpy" else checkpoints.find(seed, policy_dir())
 
 
 def _policy(seed: int):
     try:
-        return checkpoints.find(seed, policy_dir())
+        return _find(seed)
     except checkpoints.CheckpointError as e:
-        raise ValueError(f"Learned policy {seed} is missing or damaged. Run \"uv run car-game setup\", or choose another opponent. No other AI took its place.") from e
+        get = "git submodule update --init --depth 1" if backends()["policy"] == "numpy" else "uv run car-game setup --reference"
+        raise ValueError(f"Learned policy {seed} is missing or damaged. Run \"{get}\", or choose another opponent. No other AI took its place.") from e
 
 
 def policies() -> dict[int, bool]:
     """{seed: is it here and intact?}"""
     out = {}
-    for e in checkpoints.manifest()["checkpoints"]:
+    for e in checkpoints.manifest(backends()["policy"])["checkpoints"]:
         try:
-            checkpoints.find(e["seed"], policy_dir())
+            _find(e["seed"])
             out[e["seed"]] = True
         except checkpoints.CheckpointError:
             out[e["seed"]] = False
@@ -124,7 +147,7 @@ def policies() -> dict[int, bool]:
 
 
 def policy_digest(seed: int) -> str:
-    return checkpoints.entry(seed)["sha256"]
+    return checkpoints.entry(seed, backends()["policy"])["sha256"]
 
 
 class PilotDriver:
@@ -134,22 +157,25 @@ class PilotDriver:
 
     def __init__(self, spec: DriverSpec, track: str, direction: str):
         self.track = lines.track_of(track, direction, spec.line)
-        cfg = {**copy.deepcopy(self.track.cfg), "mpc": {**CONFIG["mpc"], **spec.weights}}
-        self.spec = spec
+        self.spec, self.backends = spec, backends_of(spec)
+        cfg = {**copy.deepcopy(self.track.cfg), "mpc": {**CONFIG["mpc"], **spec.weights}, "backends": {"mpc": self.backends["mpc"]}}
         if spec.controller.startswith(OWN):
             self.controller = _own_controller(spec.controller, cfg)
         else:
-            self.controller = make_controller(spec.controller, cfg, None if spec.seed is None else _policy(spec.seed))
+            self.controller = make_controller(spec.controller, cfg, None if spec.seed is None else _policy(spec.seed), policy_backend=self.backends.get("policy"))
         ref = self.ref = self.track.ref
         v, a = lines.speed_plan(self.track, spec.plan)
         s = np.r_[ref.s, ref.length]
         self.v_plan = lambda q, v=np.r_[v, v[0]]: np.interp(np.mod(q, ref.length), s, v)
         self.a_plan = lambda q, a=np.r_[a, a[0]]: np.interp(np.mod(q, ref.length), s, a)
         self.lap_time = float(np.sum(ref.ds / v))  # planned
+        self.known = ReferenceData(ref, self.v_plan, self.a_plan, self.track.wall_side_clearance)
+        if spec.controller == SLIP_RL:
+            self.controller.prepare(self.known)  # the distances to the walls, before anything drives
 
     def reset(self, state, accel: float):
         self.i = None
-        self.controller.reset(ReferenceData(self.ref, self.v_plan, self.a_plan, self.track.wall_side_clearance), state[2], accel)
+        self.controller.reset(self.known, state[2], accel)
 
     def act(self, t: float, state) -> Command:
         x, y, delta, v, yaw, r, beta = state

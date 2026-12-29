@@ -262,8 +262,10 @@ def main(pipe):
     race: Race | None = None
     asked: deque[tuple] = deque()  # record classes somebody wants to know. A race that is being driven goes first
     try:
+        from ..adapters.pilot.drivers import warm_up
         from .catalog import catalog
 
+        warm_up()
         pipe.send(("ready", catalog()))
         while True:
             due = race.due if race else None

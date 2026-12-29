@@ -4,6 +4,7 @@
     python -m tools.calibrate --tracks Austin Spa    # only these
     python -m tools.calibrate --tracks Spa --again   # drive them once more, after a change of the course
     python -m tools.calibrate --publish              # only choose again from the laps driven so far
+    CAR_GAME_MPC=equality python -m tools.calibrate  # with another backend (docs/backends.md): it never takes the laps of the others
 
 Only valid, finished laps count, driven under the rules of the game and without a single failure of the solver. Levels are at least 3 % apart;
 where the candidates do not allow four of them there are fewer.
@@ -17,10 +18,12 @@ import itertools
 import json
 import multiprocessing
 import os
+import sys
 import time
 
 from backend.adapters.pilot import lines
-from backend.adapters.pilot.drivers import SLIP_MPC, SLIP_RL, DriverSpec
+from backend.adapters.pilot.drivers import SLIP_MPC, SLIP_RL, DriverSpec, backends_of, policies
+from backend.backends import check
 from backend.paths import REPO, TRACKS, data_dir
 from backend.race.event import GRIPS, Event, software
 from backend.simulation import surfaces, vehicle
@@ -48,8 +51,9 @@ def candidates(grip: float) -> list[DriverSpec]:
     return out
 
 
-def version() -> dict:
-    return dict(physics=vehicle.VERSION, surfaces=surfaces.VERSION, racing=software()["racing"])
+def version(spec: DriverSpec) -> dict:
+    """What a lap of this driver depends on, apart from the road. The MPC alone has no policy: its laps count whatever evaluates the policies."""
+    return dict(physics=vehicle.VERSION, surfaces=surfaces.VERSION, racing=software()["racing"], backends=backends_of(spec))
 
 
 def one(job) -> dict:
@@ -57,7 +61,7 @@ def one(job) -> dict:
     from backend.race.ghosts import drive
 
     (track, direction, grip), spec = job
-    row = dict(track=track, direction=direction, grip=grip, driver=dataclasses.asdict(spec), **version())
+    row = dict(track=track, direction=direction, grip=grip, driver=dataclasses.asdict(spec), **version(spec))
     t0 = time.time()
     try:
         d = PilotDriver(spec, track, direction)
@@ -70,7 +74,8 @@ def one(job) -> dict:
 
 
 def key(row) -> str:
-    return json.dumps([row[k] for k in ("track", "direction", "grip", "driver", "physics", "surfaces", "racing")], sort_keys=True)
+    """Laps from before the backends were noted have None there, which is none of today's: they stay in the file and are not used."""
+    return json.dumps([row.get(k) for k in ("track", "direction", "grip", "driver", "physics", "surfaces", "racing", "backends")], sort_keys=True)
 
 
 def _short(driver: dict) -> dict:
@@ -120,12 +125,17 @@ def main():
     p.add_argument("--publish", action="store_true")
     p.add_argument("--again", action="store_true")
     a = p.parse_args()
+    try:
+        check()  # else every lap would be kept as a failed one
+        if not policies()[SEED]:
+            raise ValueError(f"The file of learned policy {SEED} is missing or damaged. See docs/backends.md")
+    except ValueError as e:
+        p.error(str(e))
     f = data_dir() / "calibration.jsonl"
     done = {key(r): r for r in map(json.loads, f.read_text().splitlines())} if f.is_file() else {}
-    now = version()
     if not a.publish:
         jobs = [((t, d, g), s) for t in a.tracks for d in lines.DIRECTIONS for g in GRIPS.values() for s in candidates(g)]
-        jobs = [j for j in jobs if key(dict(track=j[0][0], direction=j[0][1], grip=j[0][2], driver=dataclasses.asdict(j[1]), **now)) not in done or a.again]
+        jobs = [j for j in jobs if key(dict(track=j[0][0], direction=j[0][1], grip=j[0][2], driver=dataclasses.asdict(j[1]), **version(j[1]))) not in done or a.again]
         print(f"{len(jobs)} laps to drive with {a.jobs} processes", flush=True)
         t0 = time.time()
         with multiprocessing.get_context("spawn").Pool(a.jobs) as pool, f.open("a") as out:
@@ -137,14 +147,18 @@ def main():
                     print(f"{k} of {len(jobs)}, {time.time() - t0:.0f} s", flush=True)
     by: dict[str, list] = {}
     for r in done.values():
-        if all(r[k] == v for k, v in now.items()):
+        if all(r.get(k) == v for k, v in version(DriverSpec(**r["driver"])).items()):
             by.setdefault(f"{r['track']}-{r['direction']}-{r['grip']:g}", []).append(r)
+    if lost := set(json.loads((TRACKS / "levels.json").read_text())) - set(by):
+        print(f"tracks/levels.json stays as it is: {len(lost)} of its conditions have no laps of this version and these backends yet. Run it without --tracks and --publish.", file=sys.stderr)
+        return 1
     table = {k: z for k in sorted(by) if (z := choose(by[k]))}
     (TRACKS / "levels.json").write_text("{\n" + ",\n".join(f"{json.dumps(k)}: {json.dumps(z)}" for k, z in table.items()) + "\n}\n")
     (REPO / "docs/levels.md").write_text(page(table))
     count = [len(z) for z in table.values()]
     print(f"{len(table)} of {len(by)} conditions have levels:", {n: count.count(n) for n in sorted(set(count))})
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -46,7 +46,7 @@ def obtain(event: Event, spec: DriverSpec) -> tuple[str, np.ndarray, dict]:
     d = PilotDriver(spec, event.track, event.direction)
     a = drive(event, d, limit_s=3 * d.lap_time)
     fallbacks = int(((a.recording.table[:, 11].astype(int) & 8) > 0).sum() // d.every)
-    meta = dict(kind="ai", id=k, label=spec.label, driver=dataclasses.asdict(spec), event=event.identity(), software=software(), solver_fallbacks=fallbacks,
+    meta = dict(kind="ai", id=k, label=spec.label, driver=dataclasses.asdict(spec), backends=d.backends, event=event.identity(), software=software(), solver_fallbacks=fallbacks,
                 **a.summary())
     write_atomically(p, pack(a.recording.table, meta))
     return k, *unpack(p.read_bytes())

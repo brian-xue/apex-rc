@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import sys
 
+from ...backends import need_racing
 from ...paths import RACING
 
-if not (RACING / "pilot").is_dir():
-    raise RuntimeError("vendor/racing is empty. Run: git submodule update --init --depth 1")
+need_racing()
 if str(RACING) not in sys.path:
     sys.path.insert(0, str(RACING))

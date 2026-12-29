@@ -11,7 +11,8 @@ import subprocess
 from dataclasses import dataclass
 
 from ..adapters.pilot import lines
-from ..adapters.pilot.drivers import DriverSpec, code_digest
+from ..adapters.pilot.drivers import DriverSpec, backends_of, code_digest
+from ..backends import backends
 from ..paths import RACING
 from ..simulation import controls, surfaces, vehicle
 from . import course
@@ -70,11 +71,11 @@ def at_pace(record_class: str, pace: float) -> str:
 @functools.lru_cache(maxsize=1)
 def software() -> dict:
     """What can change a controller's lap in the last digits."""
-    v = {p: importlib.metadata.version(p) for p in ("numpy", "scipy", "osqp", "torch", "gymkhana")}
+    v = {p: importlib.metadata.version(p) for p in ("numpy", "scipy", "osqp", "numba", "gymkhana", *(["torch"] if backends()["policy"] == "sb3" else []))}
     r = subprocess.run(["git", "-C", str(RACING), "rev-parse", "HEAD"], capture_output=True, text=True)
     return dict(v, racing=r.stdout.strip() or "unknown")
 
 
 def ghost_key(event: Event, spec: DriverSpec) -> str:
     return key(dict(event=event.identity(), driver=dataclasses.asdict(spec), software=software(),
-                    policy=code_digest(spec)))
+                    policy=code_digest(spec), backends=backends_of(spec)))
