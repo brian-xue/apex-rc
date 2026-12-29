@@ -7,7 +7,7 @@ Everything is JSON. Positions are map metres, time is seconds or 10 ms ticks (ti
 | Request | Answer |
 | --- | --- |
 | `GET /v1/ready` | `{"ready": true}` once the simulation process is up |
-| `GET /v1/catalog` | Tracks, directions, road conditions, opponents, controllers, policies, versions |
+| `GET /v1/catalog` | Tracks, directions, road conditions, opponents, controllers, policies, versions (`mpc` and `policy` say who computes the AI) |
 | `GET /v1/tracks/{name}/preview` | Outline of a track for the menu |
 | `POST /v1/attempts` | Prepares a race. Body: `mode` (`race`, `practice`, `personal`, `watch`), `track`, `direction`, `grip`, `handling`, `power` (share of the grip that a full pedal asks for), `keyboard` (`{"preset", "steering", "release", "throttle", "brake", "progressive"}`, see [keyboard handling](../docs/keyboard.md); without it, the standard), `device` (for the history), `opponent` (`{"level": …}` or `{"driver": {…}}`), `assist` (`{"mode": "off", "speed", "steering" or "coach", "pace": 0.5 to 1, "guides": […]}`, see [driving assistance](../docs/assistance.md); without it, off). Answer: `{"attempt", "status": "preparing"}` |
 | `GET /v1/attempts/{id}` | `preparing` with a `text`, `failed` with a `text`, or `ready` with the ids of course and ghost, the start, the personal best and, with assistance, the recommended line (`guide`: `points` `[x, y, …]` every `step` metres, `length`) |

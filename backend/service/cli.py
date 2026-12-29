@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
+import os
 import shutil
 import socket
 import subprocess
@@ -30,6 +32,13 @@ def _free(port: int) -> bool:
 
 def play(a) -> int:
     from .app import STATIC
+
+    for variable, name in (("CAR_GAME_MPC", a.mpc), ("CAR_GAME_POLICY", a.policy)):  # see adapters/pilot/drivers.py. The simulation process inherits them
+        if name:
+            os.environ[variable] = name
+    if os.environ.get("CAR_GAME_POLICY") == "sb3" and importlib.util.find_spec("stable_baselines3") is None:
+        print("--policy sb3 needs PyTorch. Run: uv run --group reference car-game setup --reference, and then: uv run --group reference car-game play --policy sb3", file=sys.stderr)
+        return 1
 
     if not (STATIC / "index.html").is_file() and not a.api_only:
         print("The client has not been built. Run: uv run car-game setup", file=sys.stderr)
@@ -64,9 +73,9 @@ def play(a) -> int:
 
 
 def setup(a) -> int:
-    """Maps, policies and the client. Everything that is already here is left alone."""
+    """Maps and the client. Everything that is already here is left alone."""
     from ..adapters.pilot import lines
-    from ..adapters.pilot.drivers import policies, policy_dir
+    from ..adapters.pilot.drivers import policy_dir
 
     want = sorted({"Austin", *a.track}) if a.track else lines.tracks()
     if unknown := set(want) - set(lines.tracks()):
@@ -84,13 +93,10 @@ def setup(a) -> int:
             print(f"map {t}: not installed ({e})", file=sys.stderr)
             continue
         print(f"map {t}: installed" if lines.installed(t) else f"map {t}: not complete")
-    if not a.no_policies:
+    if a.reference:
         from pilot import checkpoints
 
-        if missing := [s for s, ok in policies().items() if not ok]:
-            policy_dir().mkdir(parents=True, exist_ok=True)
-            checkpoints.download(RELEASE, policy_dir(), missing)  # keeps a file only if its SHA-256 is right
-        print("policies: " + ", ".join(f"seed {s} {'here' if ok else 'missing'}" for s, ok in policies().items()))
+        checkpoints.download(RELEASE, policy_dir())  # what is here stays. Keeps a file only if its SHA-256 is right
     if not a.no_client:
         npm = shutil.which("npm")
         if npm is None:
@@ -109,9 +115,12 @@ def main() -> int:
     q.add_argument("--port", type=int, default=PORT)
     q.add_argument("--no-browser", action="store_true")
     q.add_argument("--api-only", action="store_true", help="without the client, for development with Vite")
-    q = s.add_parser("setup", help="get maps and policies and build the client")
+    q.add_argument("--mpc", choices=("fast", "equality", "reference"), help="who computes the AI's MPC (default: fast). equality prepares ghosts sooner. See docs/backends.md")
+    q.add_argument("--policy", choices=("numpy", "sb3"), help="who evaluates the learned steering (default: numpy). sb3 needs PyTorch")
+    q = s.add_parser("setup", help="get maps and build the client")
     q.add_argument("--track", action="append", default=[], help="install only Austin and this map (may be repeated). Without it: all 22, 7 MB")
-    q.add_argument("--no-policies", action="store_true")
+    q.add_argument("--no-policies", action="store_true", help=argparse.SUPPRESS)  # of older versions: the policies come with vendor/racing now
+    q.add_argument("--reference", action="store_true", help="also get the policies for --policy sb3")
     q.add_argument("--no-client", action="store_true")
     a = p.parse_args()
     return play(a) if a.what == "play" else setup(a)

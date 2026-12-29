@@ -11,7 +11,7 @@ Needs macOS or Linux, [uv](https://docs.astral.sh/uv/) and Node.js 22 or newer.
 ```bash
 git clone --recurse-submodules --shallow-submodules https://github.com/brian-xue/apex-rc
 cd apex-rc
-uv run car-game setup    # once: 22 maps, learned policies, client
+uv run car-game setup    # once: 22 maps, client
 uv run car-game play
 ```
 
@@ -81,6 +81,8 @@ One Python process owns the car and the clock and runs at 100 Hz. The browser se
 | `web/src/` | client: input, timeline, renderer, display |
 | `contracts/protocol.md` | what they say to each other |
 
+Who computes the AI can be chosen: `uv run car-game play --mpc equality` prepares ghosts sooner, and the way back to the first version of the AI is still there. [What that changes](docs/backends.md), with measurements.
+
 In ordinary driving the car is the research vehicle: `tests/test_vehicle.py` replays recorded research runs and allows 0.01 mm of difference. In spins, below 2 m/s and in reverse, a body-frame version of the same tire model takes over, because the research model never loses speed in a spin.
 
 ## Measured
@@ -104,7 +106,8 @@ uv run python -m tools.check_tracks            # start, checkpoints, walls, surf
 uv run python -m tools.check_assist            # made-up players with driving assistance on all 44 layouts, dry, damp and wet
 uv run python -m tools.check_recovery          # cars put down beside the road, on every track: does the assistance get them back?
 uv run python -m tools.compare_steering        # who should steer: MPC, learned steering or the assistant's own law
-uv run python -m tools.calibrate               # AI levels: drives about 1,700 laps, 25 minutes
+uv run python -m tools.calibrate               # AI levels: drives about 1,700 laps, 20 minutes
+uv run python -m tools.measure_backends --help # who computes the AI: laps, computing time, start, memory
 cd web && npm run build && npm test
 node e2e/drive.mjs lap                         # with the game running: drives Chrome and measures it (also latency, retries, endurance)
 node e2e/loop.mjs                              # clicks through every mode and screen, without network

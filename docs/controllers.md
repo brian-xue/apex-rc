@@ -30,4 +30,6 @@ def make(config):                              # the configuration of the resear
 
 A ghost is driven again when the file changes.
 
+To build on the MPC of the research project, let `make` call `pilot.control.make_controller("slip-mpc", config)` and wrap what it returns. It then uses the [backend](backends.md) that the game was started with.
+
 If your code raises an error or returns something that is not a number, the game says so and there is no ghost. It does not stop code that never returns: then close the game.

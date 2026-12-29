@@ -11,7 +11,7 @@ import sys
 
 from ...paths import RACING
 
-if not (RACING / "pilot").is_dir():
-    raise RuntimeError("vendor/racing is empty. Run: git submodule update --init --depth 1")
+if not (RACING / "pilot/optin.py").is_file():
+    raise RuntimeError(f"vendor/racing is {'too old for this version of the game' if (RACING / 'pilot').is_dir() else 'empty'}. Run: git submodule update --init --depth 1")
 if str(RACING) not in sys.path:
     sys.path.insert(0, str(RACING))

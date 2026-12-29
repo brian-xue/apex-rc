@@ -113,8 +113,10 @@ def prepared(base, **order):
 
 
 def test_what_is_missing_is_explained(base):
-    s = prepared(base, track="Austin", opponent=dict(driver=dict(controller="slip-rl", seed=2)))
-    assert s["status"] == "failed" and "setup" in s["text"], s
+    s = prepared(base, track="Austin", opponent=dict(driver=dict(controller="own:gone")))
+    assert s["status"] == "failed" and "unknown controller" in s["text"], s
+    s = prepared(base, track="Austin", opponent=dict(driver=dict(controller="slip-rl", seed=2)))  # the learned policies come with the game
+    assert s["status"] == "ready" and s["ghost_meta"]["backends"] == dict(mpc="fast", policy="numpy"), s
     assert status_of(base, "/v1/attempts", {"Content-Type": "application/json"}, json.dumps(dict(track="Austin", mode="personal")).encode()) == 409
 
 
