@@ -34,7 +34,7 @@ To the service:
 
 From the service:
 
-- `state`, once per tick: the car (`x`, `y`, `yaw`, `delta`, `v_mps`, `slip`, …), `phase` (`countdown`, `driving`, `ended`), `tick`, `ack` (last input used), `gap` to the ghost at the same place on the road (negative: ahead) or `null`, `gear` that is in (`F` or `R`; the one asked for waits until the car hardly moves), `station_m`, `sector`, `valid`. If the client is slow, older states are dropped, never events.
+- `state`, once per tick: the car (`x`, `y`, `yaw`, `delta`, `v_mps`, `slip`, …), `phase` (`countdown`, `driving`, `ended`), `tick` (negative before GO; 0, the start itself, is the last one of the countdown), `ack` (last input used), `gap` to the ghost at the same place on the road (negative: ahead) or `null`, `gear` that is in (`F` or `R`; the one asked for waits until the car hardly moves), `station_m`, `sector`, `valid`. If the client is slow, older states are dropped, never events.
 - With driving assistance, every `state` has an `assist`, renewed every 5 ticks:
 
   | | |

@@ -4,7 +4,9 @@ Up to December 2026 the picture shook when the car was fast. This is what it was
 
 **Cause.** The display shows a picture exactly every 16.67 ms. The game drew each picture for the moment its script happened to start, and that moment is not even: usually up to 1 ms early or late, now and then 10 ms. A picture drawn for a time 1 ms off shows the road where it is 1 ms later or earlier. At 5 m/s nobody sees that. At 20 m/s it is a pixel (two on a Retina display), forward in one picture and back in the next, several times a second.
 
-**Fix.** The game now draws by a clock that keeps the pace of the display (`FrameClock` in `web/src/timeline.ts`). Nothing else changed: not the simulation, the messages, the interpolation or the camera.
+**Fix.** The game now draws by a clock that keeps the pace of the display (`FrameClock` in `web/src/timeline.ts`). Nothing else had to change for this: not the simulation, the messages, the interpolation or the camera.
+
+The countdown shook for two more reasons of its own. They are [further below](#the-countdown).
 
 ![How far the road moves from each picture to the next, before and after](images/jitter.png)
 
@@ -64,7 +66,32 @@ Before, the error grew with the speed. Now it does not. Most of what is left is 
 - The time in the picture is off by at most 0.12 ms for 95 % of the pictures, instead of 1.1 ms. Errors above 5 ms: 0 instead of 5.
 - *Watch* and replays had the same fault and use the same clock now: 0.05 ms instead of 0.93 ms.
 - **Input delay.** Key press to the first picture with a turned wheel, 240 presses with the old build and 300 with the new one: middle 40.7 and 42.2 ms, 95 % within 49 to 50 and 49 to 52 ms, depending on the run. The budget is 80 ms. The new clock stands a little behind the start of the script, about 0.4 ms in a window and 1 ms without one, where this was measured.
-- **Driving and rules.** No file outside `web/` that takes part in driving has changed, and the page still sends inputs at the same moments. All tests of simulation, controls and rules pass.
+- **Driving and rules.** This fix changes no file outside `web/` that takes part in driving, and the page still sends inputs at the same moments. All tests of simulation, controls and rules pass.
+
+## The countdown
+
+Before GO the car rolls to the start line at 8.4 m/s. Nobody drives it: the simulation only tells the page where to show it. There the car itself jumped back and forth, by about 6 px at worst, three times as much as the road at speed, and the clock above did not help with that.
+
+1. **The path had steps.** The position came from the points of the center line, which are 0.1 m apart, and always from the nearest one. The car rolls 84 mm per tick, so it moved 100 mm in most ticks and not at all in every sixth or so. Now the position between two points is used (`run_up` in `backend/adapters/pilot/lines.py`).
+2. **The picture skipped once at GO.** In the race, the page hears at the beginning of a tick where the car is at its end. In the countdown it heard where the car was at the beginning. So at GO all states came 10 ms earlier than the page expected, it set its clock anew, and the picture skipped 7 to 10 ms ahead. Now the countdown is told like the race (`Race.tick` in `backend/simulation/worker.py`).
+
+Shanghai, countdown of 3 s, how much a step differs from the step before, for 50 %, 95 % and 99 % of the pictures [CSS px]:
+
+| Build | Camera | Road | Car | Car, largest in the 0.3 s after GO |
+| --- | --- | --- | --- | --- |
+| As it was | fixed | 0.40 / 1.75 / 2.02 | 2.16 / 5.80 / 6.15 | 4.23 |
+| | turning | 0.38 / 1.73 / 2.01 | 2.37 / 5.58 / 6.15 | 5.59 |
+| Even clock | fixed | 0.12 / 0.45 / 0.58 | 2.30 / 5.62 / 5.79 | 9.01 |
+| | turning | 0.10 / 0.39 / 0.67 | 2.52 / 5.62 / 6.33 | 4.96 |
+| Even clock and path | fixed | 0.06 / 0.45 / 0.51 | 0.01 / 0.32 / 0.44 | 3.71 |
+| All three | fixed | 0.04 / 0.44 / 0.52 | 0.01 / 0.31 / 0.47 | 0.05 |
+| | turning | 0.04 / 0.38 / 0.66 | 0.01 / 0.47 / 0.84 | 0.04 |
+
+One countdown each, about 173 pictures.
+
+What is left comes from the road: where the run-up is straight, the car's step changes by at most 0.02 px, and the rest is in the bend before the line. On all 44 layouts the steps of the new path are even within 0.03 mm, and it ends exactly at the start.
+
+GO comes at the same moment as before. The car, the inputs that count, the lap time and the rules are the same: what changed is only where the car is shown before GO, and when the page hears of it.
 
 ## Not changed
 
@@ -79,3 +106,5 @@ uv run car-game play --no-browser
 node web/e2e/jitter.mjs fixed.json --view fixed --v 20     # opens a Chrome window and drives for 28 s
 uv run python -m tools.jitter fixed.json
 ```
+
+With `--countdown` it records from the first picture of the countdown.

@@ -180,6 +180,15 @@ def test_start_is_steady_and_the_same_for_all(austin):
     assert abs(math.remainder(a.vehicle.state[4] - s[4], 2 * math.pi)) < 0.01
 
 
+@pytest.mark.parametrize("direction", ["forward", "reverse"])
+def test_the_car_rolls_evenly_to_the_start(direction):
+    x, y, _, v, *_ = lines.start_state("Austin", direction, 1.0).state
+    way = lines.run_up("Austin", direction, 3.0, 0.01, v)
+    assert np.hypot(*np.diff(way[:, :2], axis=0).T) == pytest.approx(np.full(300, v * 0.01), abs=1e-4)  # not from point to point of the line
+    assert np.abs(np.diff(np.unwrap(way[:, 2]), 2)).max() < 0.012
+    assert way[-1, :2] == pytest.approx((x, y), abs=1e-9)
+
+
 def test_practice_keeps_its_fastest_lap(tmp_path, monkeypatch):
     """Two laps and a bit, then the player leaves: the recording is the faster lap alone, from line to line."""
     from backend.race.recording import COLUMNS

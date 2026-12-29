@@ -70,12 +70,15 @@ def report(path: str):
     print(f"  estimate of the clock, change   {q(np.diff(best))} ms; frames that ran out of states: {held.sum()}")
     print(f"  TIME ERROR of the picture       {q(tick - each)} ms")
     v, turning, rows = f["v"][1:-1], np.abs(f["yaw_rate"][1:-1]) > 0.5, {k: (rough(z), z) for k, z in steps(f).items()}
-    even = (each[1:] < 20) & (each[:-1] < 20)
+    even, waits = (each[1:] < 20) & (each[:-1] < 20), f["tick"][2:] < 0
+    parts = [("countdown         ", waits)]
     for lo, hi in SPEEDS:
         for name, where in (("straight", ~turning), ("corner", turning)):
-            m = (v >= lo) & (v < hi) & where & even
-            if m.sum() > 20:
-                print(f"  {lo:2d}-{hi:2d} m/s {name:8s} n{m.sum():5d} step {np.median(np.hypot(*rows['road'][1])[1:][m]):5.1f} px, uneven by:" + "".join(f"  {k} {q(r[m])}" for k, (r, _) in rows.items()))
+            parts.append((f"{lo:2d}-{hi:2d} m/s {name:8s}", (v >= lo) & (v < hi) & where & ~waits))
+    for name, where in parts:
+        m = where & even
+        if m.sum() > 20:
+            print(f"  {name} n{m.sum():5d} step {np.median(np.hypot(*rows['road'][1])[1:][m]):5.1f} px, uneven by:" + "".join(f"  {k} {q(r[m])}" for k, (r, _) in rows.items()))
 
 
 if __name__ == "__main__":

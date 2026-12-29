@@ -1,14 +1,14 @@
 // Records what every picture really shows while the page drives itself, to find out why it shakes. Start the game first: car-game play --no-browser
-//   node e2e/jitter.mjs out.json --v 20 --view fixed|turning --track MexicoCity --seconds 28 [--mode race|practice] [--assist off|speed|steering|coach] [--headless] [--url http://127.0.0.1:8017]
+//   node e2e/jitter.mjs out.json --v 20 --view fixed|turning --track MexicoCity --seconds 28 [--mode race|practice] [--assist off|speed|steering|coach] [--countdown] [--headless] [--url http://127.0.0.1:8017]
 // Per picture: the browser's frame time, the clock of the game, the tick it drew, the pose, the camera, and when the display showed it (from Chrome's own trace).
-// Per state of the simulation: tick and arrival. Only a visible window has a real display clock: without a screen, Chrome makes one up that is even. tools/jitter.py reads the file.
+// With --countdown it begins with the first picture of the countdown, else at GO. Per state of the simulation: tick and arrival. Only a visible window has a real display clock: without a screen, Chrome makes one up that is even. tools/jitter.py reads the file.
 import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright-core";
 
 const text = (d) => ({ type: "string", default: d }), flag = { type: "boolean", default: false };
 const { positionals: [out = "jitter.json"], values: o } = parseArgs({ allowPositionals: true, options: {
-  v: text("20"), lateral: text("4"), view: text("fixed"), track: text("MexicoCity"), seconds: text("28"), mode: text("race"), assist: text("off"), headless: flag, url: text("http://127.0.0.1:8017") } });
+  v: text("20"), lateral: text("4"), view: text("fixed"), track: text("MexicoCity"), seconds: text("28"), mode: text("race"), assist: text("off"), headless: flag, countdown: flag, url: text("http://127.0.0.1:8017") } });
 const browser = await chromium.launch({ channel: "chrome", headless: o.headless, args: ["--enable-gpu", "--use-angle=metal", "--mute-audio"] });
 const page = await browser.newPage({ viewport: { width: 1470, height: 840 }, deviceScaleFactor: 2 });
 const problems = [];
@@ -22,6 +22,11 @@ try {
   });
   await page.goto(o.url);
   await page.getByRole("button", { name: "Start race" }).waitFor({ timeout: 30000 });
+  const record = async () => {
+    await browser.startTracing(page, { categories: ["benchmark", "blink.user_timing"] });
+    await page.evaluate(() => { performance.mark("jitter"); rec.on = true; });
+  };
+  if (o.countdown) await record();
   await page.evaluate(({ v, lateral, view, track, assist, mode }) => {
     const { game, settings, autopilot, start } = carGame, { renderer, timeline } = game;
     Object.assign(settings.view, { rotate: view === "turning", zoom: 1, reducedMotion: false });
@@ -37,8 +42,7 @@ try {
   }, { ...o, v: +o.v, lateral: +o.lateral });
   await page.waitForFunction(() => carGame.game.newest?.phase === "driving", null, { timeout: 90000 });
   await page.evaluate(() => { carGame.game.input.onLost = () => {}; }); // whoever sits at this computer may click elsewhere
-  await browser.startTracing(page, { categories: ["benchmark", "blink.user_timing"] });
-  await page.evaluate(() => { performance.mark("jitter"); rec.on = true; });
+  if (!o.countdown) await record();
   await page.waitForFunction(() => !document.querySelector(".overlay").hidden, null, { timeout: +o.seconds * 1000 }).catch(() => {}); // the end of the lap, or a wall, comes sooner
   const got = await page.evaluate(() => { rec.on = false; return { frames: rec.frames, states: rec.states, phase: document.querySelector(".overlay").innerText.slice(0, 60).replaceAll("\n", " ") || "driving" }; });
   const { traceEvents: events } = JSON.parse(await browser.stopTracing()), mark = events.find((e) => e.name === "jitter"), zero = mark.ts / 1000 - mark.args.data.startTime;

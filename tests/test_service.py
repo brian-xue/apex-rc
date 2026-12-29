@@ -95,7 +95,7 @@ def test_a_race_from_countdown_to_wall_and_retry(base):
     first = [s for s in seen if s["attempt"] == r["prepared"]["attempt"]]
     ticks, at = [s["tick"] for s in first], {s["tick"]: s for s in first}
     assert ticks == sorted(at) and -300 <= ticks[0] < 0 < ticks[-1] == ends[0]["tick"]  # in order, none twice, up to the accident
-    lost = ends[0]["tick"] + 301 - len(ticks)
+    lost = ends[0]["tick"] + 300 - len(ticks)  # the first one told is -299
     assert lost <= (len(ticks) // 4 if SHARED else 0)  # when the connection is late, only the newest state is sent
     if not SHARED or {-1, 0} <= at.keys():
         assert at[0]["x"] == pytest.approx(-0.3599, abs=1e-3) and at[0]["v_mps"] == pytest.approx(8.4)
