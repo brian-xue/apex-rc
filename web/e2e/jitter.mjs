@@ -35,7 +35,7 @@ try {
     renderer.draw = (s) => {
       draw(s);
       const { cam, app } = renderer, c = s.car;
-      if (rec.on && c) rec.frames.push([rec.frame, s.now, performance.now(), timeline.tick(s.now), timeline.newest.tick, c.x, c.y, c.yaw, c.v_mps, c.slip, c.yaw_rate, c.delta, cam.x, cam.y, cam.angle, cam.scale, app.screen.width, app.screen.height]);
+      if (rec.on && c) rec.frames.push([rec.frame, s.now, performance.now(), game.drawn ?? timeline.tick(s.now), timeline.newest.tick, c.x, c.y, c.yaw, c.v_mps, c.slip, c.yaw_rate, c.delta, cam.x, cam.y, cam.angle, cam.scale, app.screen.width, app.screen.height]);
     };
     autopilot({ v, lateral });
     start({ mode, track, opponent: mode === "race" ? { level: "normal" } : undefined, direction: "forward", grip: 1, handling: "simcade", power: 0.5, assist: { mode: assist, pace: 0.8, guides: ["line", "speed", "cues"] } });

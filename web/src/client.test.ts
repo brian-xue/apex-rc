@@ -51,6 +51,39 @@ test("the clock follows a display that changes its pace", () => {
     assert.ok(out.slice(205).every((e) => Math.abs(e) < 1000 / b / 2) && out.slice(400).every((e) => Math.abs(e) < 0.5), `${a} to ${b} Hz`);
   }
 });
+/** Frame times of a display that is noisy, leaves pictures out, changes its pace, stops for a while, or gives the same time twice. The same ones for the same seed. */
+function* wild(seed: number, n: number, { noise = 0, left = 0, pace = 0, stop = 0, twice = 0 }) {
+  const chance = () => (seed = (seed * 48271) % 2147483647) / 2147483647, rates = [30, 50, 60, 75, 90, 120, 144, 240], rate = () => rates[Math.floor(chance() * rates.length)];
+  for (let i = 0, hz = rate(), t = 1000, last = 0; i < n; i++) {
+    if (chance() < pace) hz = rate();
+    t += (1000 / hz) * (chance() < left ? 2 + Math.floor(3 * chance()) : 1) + (chance() < stop ? 100 + 500 * chance() : 0);
+    yield (last = chance() < twice ? last || t : Math.max(last, t + noise * (chance() - 0.5)));
+  }
+}
+test("the clock never goes back, whatever the frame times are", () => {
+  const all = { noise: 12, left: 0.1, pace: 0.02, stop: 0.003, twice: 0.05 };
+  for (const [name, how] of Object.entries({ noise: { noise: 3 }, left: { left: 0.1 }, pace: { noise: 2, pace: 0.02 }, stop: { noise: 2, stop: 0.01 }, twice: { noise: 2, twice: 0.05 }, all })) for (let seed = 1; seed <= 60; seed++) {
+    const c = new FrameClock();
+    let last = 0;
+    for (const t of wild(seed, 1000, how)) {
+      const now = c.next(t);
+      assert.ok(now >= last, `${name}, seed ${seed}: ${last} to ${now}`);
+      last = now;
+    }
+  }
+});
+test("where the clock is ahead, it waits for the frame times and goes on evenly", () => {
+  const c = new FrameClock(), first = at(60, 100), end = first[99];
+  for (const t of first) c.next(t);
+  const ahead = c.next(end + 12); // much too early
+  assert.ok(ahead > end + 15);
+  assert.equal(c.next(end + 13), ahead); // it was at end + 13 before
+  const later = at(60, 200, end + 40).map((t) => c.next(t) - t);
+  assert.ok(later.every((e, i) => Math.abs(e) < (i < 60 ? 1000 / 120 : 0.05)), `${later}`); // back at the pace of the display within a second
+  const again = new FrameClock(); // a game starts with the time of the script, and the first picture has the frame time before it
+  assert.deepEqual([again.next(1016), again.next(1012)], [1016, 1016]);
+  assert.ok(again.next(1029) > 1016);
+});
 test("a recording is sampled between ticks and holds its ends", () => {
   const c = { x: [0, 1, 2], y: [0, 0, 0], yaw: [0, 0, 0], steer: [0, 0, 0] };
   const t = new Trace({ v: 1, dt: 0.01, meta: {}, columns: c } as unknown as Recording);

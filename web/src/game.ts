@@ -29,6 +29,7 @@ export class Game {
   ghost: Trace | null = null;
   private timeline = new Timeline();
   private clock = new FrameClock();
+  private drawn = -Infinity; // the tick of the last picture
   private live: net.Live | null = null;
   private attempt = "";
   private invalid: string | null = null;
@@ -95,6 +96,7 @@ export class Game {
 
   private fresh() {
     this.timeline.reset();
+    this.drawn = -Infinity;
     this.renderer.reset();
     this.renderer.guide(this.prepared?.guide ?? null); // a replay in between has taken it away
     this.hud.clear();
@@ -162,7 +164,8 @@ export class Game {
     if (this.hidden) return;
     const began = performance.now(), newest = this.timeline.newest, tl = this.timeline;
     this.send(false);
-    const tick = tl.tick(now), car = tl.at(tick), t = tick / 100, driving = newest?.phase === "driving" && !this.standing && !this.ending;
+    if (newest) this.drawn = Math.max(this.drawn, tl.tick(now)); // after a pause, the timeline may ask for a time a few ms before the last picture: the car would step back
+    const tick = newest ? this.drawn : 0, car = tl.at(tick), t = tick / 100, driving = newest?.phase === "driving" && !this.standing && !this.ending;
     const mode = this.prepared!.mode, ghost = this.ghost && tick >= 0 && mode !== "practice" ? this.ghost.pose(t) : null;
     const over = this.ghost ? t - this.ghost.duration : 0;
     const help = this.prepared!.assist, view = help ? newest?.assist : undefined, counting = newest?.phase === "countdown" && !this.standing;

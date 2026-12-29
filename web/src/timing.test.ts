@@ -67,21 +67,21 @@ test("the same keys at the same moments: preview and simulation agree tick by ti
   }
 });
 
-/** The game itself, with a made-up service, screen and clock. -> what it sent, and when */
-async function sent(presses: [number, string, number][], fps: number, until: number, first: number) {
+/** The game itself, with a made-up service, screen and clock. -> what it sent, and when. ``hears``: what the service tells it; ``draw``: gets every picture */
+async function sent(presses: [number, string, number][], fps: number, until: number, first: number, hears: [number, object][] = [], draw = (_: { car: { x: number } | null }) => {}) {
   const nothing: unknown = new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => 0 : nothing), set: () => true, apply: () => nothing });
   const out: [number, Raw & { seq: number }][] = [], timers: [number, () => void][] = [];
-  let picture = (_: number) => {};
-  class Socket { static OPEN = 1; readyState = 1; bufferedAmount = 0; onopen = null; onmessage = null; onclose = null; send(s: string) { const m = JSON.parse(s); if (m.type === "input") out.push([clock, m]); } close() {} }
+  let picture = (_: number) => {}, socket = {} as { onmessage: (e: { data: string }) => void };
+  class Socket { static OPEN = 1; readyState = 1; bufferedAmount = 0; onopen = null; onmessage = null; onclose = null; constructor() { socket = this as unknown as typeof socket; } send(s: string) { const m = JSON.parse(s); if (m.type === "input") out.push([clock, m]); } close() {} }
   Object.assign(globalThis, {
     WebSocket: Socket, location: { origin: "http://here" }, requestAnimationFrame: (f: (t: number) => void) => { picture = f; return 1; }, cancelAnimationFrame: () => {}, clearInterval: () => {},
     window: { setInterval: (f: () => void, ms: number) => timers.push([ms, f]), setTimeout: () => 0 },
     fetch: async (path: string) => ({ ok: true, json: async () => (path === "/v1/attempts" ? { attempt: "a" } : path.startsWith("/v1/attempts/") ? { status: "ready", attempt: "a", mode: "practice", course: "c", ghost: null, assist: null, best: null } : { splits: [1, 2, 3], center: [] }) }),
   });
   clock = 0;
-  const input = new Input({ ...DEFAULT_INPUT }), game = new Game(nothing as Renderer, nothing as Hud, input, structuredClone(DEFAULTS), nothing as Listener);
+  const input = new Input({ ...DEFAULT_INPUT }), screen = new Proxy({}, { get: (_, k) => (k === "draw" ? draw : nothing) }), game = new Game(screen as Renderer, nothing as Hud, input, structuredClone(DEFAULTS), nothing as Listener);
   await game.open({ mode: "practice" } as Parameters<Game["open"]>[0], () => {}, () => true);
-  run([...presses.map(([t, code, down]): At => [t, () => key(code, down)]), ...every(1000 / fps, first, until, () => picture(clock)), ...timers.flatMap(([ms, f]) => every(ms, 3, until, f))]);
+  run([...presses.map(([t, code, down]): At => [t, () => key(code, down)]), ...hears.map(([t, m]): At => [t, () => socket.onmessage({ data: JSON.stringify(m) })]), ...every(1000 / fps, first, until, () => picture(clock)), ...timers.flatMap(([ms, f]) => every(ms, 3, until, f))]);
   game.close();
   return out;
 }
@@ -97,4 +97,15 @@ test("what the game sends makes a press as long at every frame rate, and no more
   const quiet = await sent([], 240, 1000, 0);
   assert.ok(quiet.length <= 56 && quiet.length > 35, `${quiet.length} messages in a second without a key`);
   assert.deepEqual(quiet.map(([, m]) => m.seq), quiet.map((_, i) => i + 1));
+});
+test("the car never steps back on screen: not after a pause, and not when the states come later from then on", async () => {
+  const state = (attempt: string, tick: number) => ({ type: "state", attempt, tick, x: tick, y: 0, yaw: 0, delta: 0, v_mps: 8, phase: "driving", ack: 0 });
+  for (const fps of FPS) for (const pause of [0, 30, 350, 1000]) for (let phase = 0; phase < 1; phase += 0.1) {
+    const told = Array.from({ length: 500 }, (_, k): [number, object] => [20 + k * 10 + (k > 100 ? pause : 0), state("a", k)]), end = 5020 + pause, x: number[] = [];
+    const retry = [[end, { type: "restarted", key: "r1", attempt: "a.1" }], ...Array.from({ length: 50 }, (_, k) => [end + 10 + k * 10, state("a.1", k - 150)])] as [number, object][];
+    await sent([], fps, end + 510, (phase * 1000) / fps, [...told, ...retry], (s) => { if (s.car) x.push(s.car.x); });
+    const anew = x.findIndex((v) => v < 0), back = x.findIndex((v, i) => i > 0 && i !== anew && v < x[i - 1]);
+    assert.ok(back < 0, `${fps} fps, pause of ${pause} ms: ${x[back - 1]} to ${x[back]}`);
+    assert.ok(x[anew - 1] > 495 && x[anew] < -145 && x[x.length - 1] > -106, "a new attempt starts over"); // and it does not wait for the old one
+  }
 });

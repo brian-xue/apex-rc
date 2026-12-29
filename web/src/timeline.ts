@@ -51,7 +51,8 @@ export class Timeline {
 }
 
 /** The clock of the pictures. The display shows them at even times, but neither the browser's frame times nor the start of our script are even: in Chrome on a Mac
- * they are up to 1 ms off, and at 20 m/s the road moves a pixel in 1 ms. Drawn for those times, the whole road shakes. This clock keeps the pace of the display. */
+ * they are up to 1 ms off, and at 20 m/s the road moves a pixel in 1 ms. Drawn for those times, the whole road shakes. This clock keeps the pace of the display.
+ * It never goes back: where it is ahead of the frame times and has to start anew, it waits for them. */
 export class FrameClock {
   private gaps: number[] = []; // [ms] between the last frame times
   private last = NaN;
@@ -61,14 +62,14 @@ export class FrameClock {
   next(frame: number): number {
     const gap = frame - this.last;
     this.last = frame;
-    if (!(gap > 0 && gap < 100)) { this.gaps = []; this.step = 0; return (this.at = frame); } // the first picture, also after a break
+    if (!(gap > 0 && gap < 100)) { this.gaps = []; this.step = 0; return (this.at = Math.max(this.at, frame)); } // the first picture, also after a break
     if (gap < 0.7 * this.step) this.gaps = []; // the display has become faster
     this.gaps.push(gap);
     if (this.gaps.length > 60) this.gaps.shift();
     const mid = [...this.gaps].sort((a, b) => a - b)[this.gaps.length >> 1], usual = this.gaps.filter((g) => Math.abs(g - mid) < 0.3 * mid);
     this.step = usual.reduce((a, b) => a + b) / usual.length;
     const next = this.at + Math.max(1, Math.round(gap / this.step)) * this.step, off = frame - next; // more than one step: a picture was left out
-    return (this.at = Math.abs(off) > this.step / 2 ? frame : next + 0.1 * off);
+    return (this.at = Math.max(this.at, Math.abs(off) > this.step / 2 ? frame : next + 0.1 * off));
   }
 }
 
