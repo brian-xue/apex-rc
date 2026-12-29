@@ -1,6 +1,8 @@
 """Who computes the AI: the default needs no PyTorch, every choice drives the same lap, and ghosts of one are never taken for those of another. See docs/backends.md."""
 
+import asyncio
 import importlib.util
+import os
 import subprocess
 import sys
 
@@ -9,10 +11,11 @@ import pytest
 
 from backend.adapters.pilot import drivers
 from backend.adapters.pilot.drivers import DriverSpec, PilotDriver
+from backend.backends import BACKENDS, ENV, backends
 from backend.paths import REPO
 from backend.race import ghosts, levels
 from backend.race.event import Event, ghost_key, software
-from backend.service import cli
+from backend.service import cli, link
 
 EVENT = Event("Spielberg", "reverse", 0.8)
 has_torch = pytest.mark.skipif(importlib.util.find_spec("stable_baselines3") is None, reason="PyTorch is not installed: uv sync --group reference")
@@ -42,9 +45,9 @@ def driven(spec=None):
 
 
 def test_the_default(monkeypatch):
-    for v in drivers.ENV.values():
+    for v in ENV.values():
         monkeypatch.delenv(v, raising=False)
-    assert drivers.backends() == dict(mpc="fast", policy="numpy")
+    assert backends() == dict(mpc="fast", policy="numpy")
     d = PilotDriver(expert(), EVENT.track, EVENT.direction)
     assert d.controller.backends == d.backends == dict(mpc="fast", policy="numpy")
     assert all(drivers.policies().values()) and len(drivers.policies()) == 3  # they come with vendor/racing, nothing to download
@@ -99,7 +102,7 @@ def test_a_ghost_belongs_to_its_backend(use, tmp_path, monkeypatch):
     monkeypatch.setenv("CAR_GAME_HOME", str(tmp_path))
     mpc, learned = DriverSpec(), expert()
     keys = {}
-    for m in drivers.BACKENDS["mpc"]:
+    for m in BACKENDS["mpc"]:
         use(m)
         keys[m] = ghost_key(EVENT, mpc), ghost_key(EVENT, learned)
     assert len({k for z in keys.values() for k in z}) == 6
@@ -127,15 +130,50 @@ def test_nothing_is_left_to_prepare_when_the_ghost_sets_off(use):
     assert d.track._wall_side is not None  # the distances to the walls
 
 
-def test_wrong_choices_are_refused(monkeypatch, capsys):
-    monkeypatch.setenv("CAR_GAME_MPC", "shifted")
-    with pytest.raises(ValueError, match="CAR_GAME_MPC=shifted: choose from fast, equality, reference"):
-        drivers.backends()
-    monkeypatch.setenv("CAR_GAME_MPC", "fast")
-    monkeypatch.setenv("CAR_GAME_POLICY", "")
-    monkeypatch.setattr(cli.importlib.util, "find_spec", lambda name: None)
-    monkeypatch.setattr(sys, "argv", ["car-game", "play", "--policy", "sb3"])
-    assert cli.main() == 1 and "uv run --group reference" in capsys.readouterr().err
+WRONG = [("CAR_GAME_MPC", "shifted", "CAR_GAME_MPC=shifted: choose from fast, equality, reference"),
+         ("CAR_GAME_MPC", "Fast", "CAR_GAME_MPC=Fast: choose from fast, equality, reference"),
+         ("CAR_GAME_POLICY", "torch", "CAR_GAME_POLICY=torch: choose from numpy, sb3")]
+
+
+@pytest.mark.parametrize("variable, name, text", WRONG)
+def test_a_wrong_choice_ends_the_start_with_one_clear_line(variable, name, text, tmp_path):
+    """It used to end the simulation only: the service waited for it for ever."""
+    env = dict(os.environ, CAR_GAME_MPC="", CAR_GAME_POLICY="", CAR_GAME_HOME=str(tmp_path)) | {variable: name}
+    r = subprocess.run([sys.executable, "-m", "backend.service.cli", "play", "--api-only", "--no-browser"], cwd=REPO, env=env, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 1 and r.stderr.strip() == text and not r.stdout
+
+
+@pytest.mark.parametrize("variable, name, text", WRONG)
+def test_no_simulation_is_started_with_a_wrong_choice(use, monkeypatch, variable, name, text):
+    """Whoever starts the service, also without car-game play."""
+    use()
+    monkeypatch.setenv(variable, name)
+    monkeypatch.setattr(link.multiprocessing, "get_context", lambda *_: pytest.fail("the simulation was started"))
+
+    async def start():
+        link.Link(print)
+
+    with pytest.raises(ValueError, match=text):
+        asyncio.run(start())
+
+
+@pytest.mark.parametrize("old, text", [(False, "vendor/racing is empty."), (True, "vendor/racing is too old for this version of the game.")])
+def test_research_code_that_does_not_fit_ends_the_start_too(use, monkeypatch, capsys, tmp_path, old, text):
+    """As after a git pull without git submodule update."""
+    use()
+    if old:
+        (tmp_path / "pilot").mkdir()
+    monkeypatch.setattr("backend.backends.RACING", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["car-game", "play"])
+    assert cli.main() == 1 and capsys.readouterr().err.strip() == f"{text} Run: git submodule update --init --depth 1"
+
+
+def test_an_option_wins_over_the_environment_and_pytorch_has_to_be_there(use, monkeypatch, capsys):
+    use(mpc="shifted")
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
+    monkeypatch.setattr(sys, "argv", ["car-game", "play", "--mpc", "equality", "--policy", "sb3"])
+    assert cli.main() == 1 and backends() == dict(mpc="equality", policy="sb3")
+    assert "uv run --group reference" in capsys.readouterr().err
 
 
 def test_a_missing_policy_is_explained_and_never_replaced(use, tmp_path, monkeypatch):

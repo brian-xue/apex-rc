@@ -7,6 +7,7 @@ import multiprocessing
 import threading
 from collections.abc import Callable
 
+from ..backends import check
 from ..simulation import worker
 
 
@@ -14,6 +15,7 @@ class Link:
     """Starts the process, sends it messages, and hands what it says to ``on_message`` in the event loop."""
 
     def __init__(self, on_message: Callable[[tuple], None]):
+        check()  # what is wrong here would only end the new process, and nobody would hear why
         self.on_message = on_message
         ctx = multiprocessing.get_context("spawn")
         self.pipe, far = ctx.Pipe()

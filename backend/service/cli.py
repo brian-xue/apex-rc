@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import os
 import shutil
 import socket
@@ -14,6 +13,7 @@ import time
 import urllib.request
 import webbrowser
 
+from ..backends import BACKENDS, ENV, check
 from ..paths import MAPS, REPO, data_dir
 
 RELEASE = "https://github.com/brian-xue/residual-rl-mpc-racing/releases/download/v1.0.0"
@@ -33,13 +33,14 @@ def _free(port: int) -> bool:
 def play(a) -> int:
     from .app import STATIC
 
-    for variable, name in (("CAR_GAME_MPC", a.mpc), ("CAR_GAME_POLICY", a.policy)):  # see adapters/pilot/drivers.py. The simulation process inherits them
+    for part, name in (("mpc", a.mpc), ("policy", a.policy)):  # the simulation process inherits them
         if name:
-            os.environ[variable] = name
-    if os.environ.get("CAR_GAME_POLICY") == "sb3" and importlib.util.find_spec("stable_baselines3") is None:
-        print("--policy sb3 needs PyTorch. Run: uv run --group reference car-game setup --reference, and then: uv run --group reference car-game play --policy sb3", file=sys.stderr)
+            os.environ[ENV[part]] = name
+    try:
+        check()
+    except ValueError as e:
+        print(e, file=sys.stderr)
         return 1
-
     if not (STATIC / "index.html").is_file() and not a.api_only:
         print("The client has not been built. Run: uv run car-game setup", file=sys.stderr)
         return 1
@@ -115,8 +116,8 @@ def main() -> int:
     q.add_argument("--port", type=int, default=PORT)
     q.add_argument("--no-browser", action="store_true")
     q.add_argument("--api-only", action="store_true", help="without the client, for development with Vite")
-    q.add_argument("--mpc", choices=("fast", "equality", "reference"), help="who computes the AI's MPC (default: fast). equality prepares ghosts sooner. See docs/backends.md")
-    q.add_argument("--policy", choices=("numpy", "sb3"), help="who evaluates the learned steering (default: numpy). sb3 needs PyTorch")
+    q.add_argument("--mpc", choices=BACKENDS["mpc"], help="who computes the AI's MPC (default: fast). equality prepares ghosts sooner. See docs/backends.md")
+    q.add_argument("--policy", choices=BACKENDS["policy"], help="who evaluates the learned steering (default: numpy). sb3 needs PyTorch")
     q = s.add_parser("setup", help="get maps and build the client")
     q.add_argument("--track", action="append", default=[], help="install only Austin and this map (may be repeated). Without it: all 22, 7 MB")
     q.add_argument("--no-policies", action="store_true", help=argparse.SUPPRESS)  # of older versions: the policies come with vendor/racing now

@@ -8,7 +8,6 @@ from __future__ import annotations
 import copy
 import hashlib
 import importlib.util
-import os
 import re
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -17,6 +16,7 @@ import numpy as np
 from pilot import checkpoints
 from pilot.control import SLIP_MPC, SLIP_RL, Observation, ReferenceData, make_controller
 
+from ...backends import backends
 from ...paths import data_dir
 from . import lines
 from .plant import CONFIG, STEER_MAX
@@ -24,18 +24,6 @@ from .plant import CONFIG, STEER_MAX
 CONTROLLERS = {SLIP_MPC: "SlipMPC", SLIP_RL: "SlipMPC with learned steering"}
 MPC_WEIGHTS = {k: float(CONFIG["mpc"][k]) for k in ("q_y", "q_psi", "r_du", "q_terminal")}
 EVERY = round(CONFIG["mpc"]["Ts"] / CONFIG["dt"])  # physics ticks per decision
-# Who computes a controller, by the names of pilot.control; the first one unless the environment says otherwise. They drive the same laps, up to the last digits
-BACKENDS = {"mpc": ("fast", "equality", "reference"), "policy": ("numpy", "sb3")}
-ENV = {"mpc": "CAR_GAME_MPC", "policy": "CAR_GAME_POLICY"}
-
-
-def backends() -> dict[str, str]:
-    """{"mpc": ..., "policy": ...}: the same for every AI of this process. ``car-game play --mpc equality`` sets it. See docs/backends.md."""
-    out = {part: os.environ.get(ENV[part]) or known[0] for part, known in BACKENDS.items()}
-    for part, name in out.items():
-        if name not in BACKENDS[part]:
-            raise ValueError(f"{ENV[part]}={name}: choose from {', '.join(BACKENDS[part])}")
-    return out
 
 
 def warm_up():

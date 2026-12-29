@@ -11,7 +11,8 @@ import subprocess
 from dataclasses import dataclass
 
 from ..adapters.pilot import lines
-from ..adapters.pilot.drivers import DriverSpec, backends, backends_of, code_digest
+from ..adapters.pilot.drivers import DriverSpec, backends_of, code_digest
+from ..backends import backends
 from ..paths import RACING
 from ..simulation import controls, surfaces, vehicle
 from . import course
