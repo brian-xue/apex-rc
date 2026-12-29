@@ -6,6 +6,8 @@ Up to December 2026 the picture shook when the car was fast. This is what it was
 
 **Fix.** The game now draws by a clock that keeps the pace of the display (`FrameClock` in `web/src/timeline.ts`). Nothing else had to change for this: not the simulation, the messages, the interpolation or the camera.
 
+Whatever the frame times are, the drawn time [never goes back](#never-back).
+
 The countdown shook for two more reasons of its own. They are [further below](#the-countdown).
 
 ![How far the road moves from each picture to the next, before and after](images/jitter.png)
@@ -61,9 +63,17 @@ Ten runs each, five per camera: up to 5, 10, 15 and 20 m/s, with and without the
 | | corner | 1.26 / 1.68 | 0.26 / 0.30 | 1.36 / 1.47 | 0.18 / 0.26 |
 | above 16 m/s | straight | 1.53 / 1.88 | 0.13 / 0.15 | 1.65 / 1.74 | 0.12 / 0.15 |
 
-Before, the error grew with the speed. Now it does not. Most of what is left is the car itself, which speeds up, brakes and turns: that changes the step by up to 0.2 px. Pictures with |sideslip| above 0.6 rad are left out (see below). The fastest picture measured was at 17.4 m/s. The test driver took no corner faster than 16 m/s.
+Before, the error grew with the speed. Now it does not. Most of what is left is the car itself, which speeds up, brakes and turns: that changes the step by up to 0.2 px. The fastest picture measured was at 17.4 m/s. The test driver took no corner faster than 16 m/s.
 
-- The time in the picture is off by at most 0.12 ms for 95 % of the pictures, instead of 1.1 ms. Errors above 5 ms: 0 instead of 5.
+**What the table leaves out.** Pictures with a sideslip of 0.6 rad (34°) or more: 691 of 9,414 before and 693 of 9,410 after. Above 0.8 rad the camera swings (see [below](#not-changed)), and the pictures around that moment are part of it. Also 6 pictures before and none after that are next to one that was shown twice. `tools/jitter.py` does this by default, says how many it left out, and gives exactly this table with `--together`. With every sideslip counted (`--max-slip 9`), nothing changes above 11 m/s, nor on straights from 6 m/s. The other rows, where the car spins, keep less of the gain:
+
+| Speed | Where | Fixed camera, before | after | Turning camera, before | after |
+| --- | --- | --- | --- | --- | --- |
+| below 6 m/s | straight | 0.66 / 0.86 | 0.16 / 0.23 | 0.66 / 0.79 | 0.20 / 0.24 |
+| | corner | 0.68 / 0.84 | 0.39 / 0.70 | 0.67 / 0.93 | 0.48 / 0.76 |
+| 6 to 11 m/s | corner | 1.06 / 1.59 | 0.57 / 0.89 | 1.05 / 1.41 | 0.59 / 1.36 |
+
+- The time in the picture is off by at most 0.12 ms for 95 % of the pictures, instead of 1.1 ms. Errors above 5 ms: 0 instead of 8, with pictures that were shown twice.
 - *Watch* and replays had the same fault and use the same clock now: 0.05 ms instead of 0.93 ms.
 - **Input delay.** Key press to the first picture with a turned wheel, 240 presses with the old build and 300 with the new one: middle 40.7 and 42.2 ms, 95 % within 49 to 50 and 49 to 52 ms, depending on the run. The budget is 80 ms. The new clock stands a little behind the start of the script, about 0.4 ms in a window and 1 ms without one, where this was measured.
 - **Driving and rules.** This fix changes no file outside `web/` that takes part in driving, and the page still sends inputs at the same moments. All tests of simulation, controls and rules pass.
@@ -93,18 +103,44 @@ What is left comes from the road: where the run-up is straight, the car's step c
 
 GO comes at the same moment as before. The car, the inputs that count, the lap time and the rules are the same: what changed is only where the car is shown before GO, and when the page hears of it.
 
+## Never back
+
+The clock had one weakness, found after the measurements above. When it was ahead of the frame times and had to start anew, it took the frame time, which can be before the last picture. That needs frame times more uneven than any we recorded: random ones with noise, with pictures left out or with a display that changes its pace sent it back by up to 3 ms, in about 1 of 20,000 pictures, and very wild ones by up to 11 ms. Now it waits in that case.
+
+A second step back came from elsewhere. After a pause the first new state sets the estimate of the simulation's clock anew, and the picture then asked for a time up to 6 ms before the last one. In Chrome that happened after 5 of 16 pauses, and now after none of 16. The game keeps the last tick it drew (`drawn` in `web/src/game.ts`) and never draws an earlier one, until a new attempt begins. The estimate and the 15 ms are as they were.
+
+Neither changes the smoothness or adds delay:
+
+- For all 31,692 frame times recorded in this investigation, the clock gives exactly the same times as before.
+- In Chrome, with both clocks on the same 1,580 pictures and 100 key presses, there was no difference in what is drawn.
+- Two new drives, above 16 m/s: 0.13 / 0.14 px with the fixed camera and 0.11 / 0.12 px with the turning one. A new countdown: 0.34 / 0.45 px for the car. No picture went back.
+- Input delay, five runs of 75 presses each: middle 40.0 to 43.3 ms with the clock before and 42.6 to 44.4 ms with this one, 95 % within 49 to 51 and 50 to 52 ms. As both draw for the same times, this is how much such runs differ.
+
 ## Not changed
 
 When the car spins, with a sideslip of more than 0.8 rad (46°), the camera stops looking where the car goes and looks where it points. Its target jumps, and the picture swings to the side, about 8 px per picture. It was seen at 6 to 8 m/s in a spin, not at speed, so it is not this fault.
 
-Other browsers, displays with 120 Hz and external displays were not measured. The clock is tested with made-up frame times from 30 to 144 Hz, pictures left out, and a display that changes its pace.
+Other browsers, displays with 120 Hz and external displays were not measured. The clock is tested with made-up frame times from 30 to 240 Hz, pictures left out, breaks, and a display that changes its pace.
 
 ## Measure it again
 
 ```bash
 uv run car-game play --no-browser
 node web/e2e/jitter.mjs fixed.json --view fixed --v 20     # opens a Chrome window and drives for 28 s
-uv run python -m tools.jitter fixed.json
+uv run python -m tools.jitter fixed.json                   # --max-slip 9: with the pictures of a spin, too
+```
+
+The table before and after, about 5 minutes for both cameras. Nothing else may run beside it. The build before is commit `f9895d7`, with the recorder of this one:
+
+```bash
+for view in fixed turning; do
+  node web/e2e/jitter.mjs $view-20-mexico.json --view $view --v 20 --lateral 4 --track MexicoCity --seconds 28
+  node web/e2e/jitter.mjs $view-20-spa.json --view $view --v 20 --lateral 5 --track Spa --assist steering --seconds 24
+  for v in 5 10 15; do
+    node web/e2e/jitter.mjs $view-$v.json --view $view --v $v --lateral 5 --track Silverstone --mode practice --assist steering --seconds 9
+  done
+  uv run python -m tools.jitter $view-*.json --together
+done
 ```
 
 With `--countdown` it records from the first picture of the countdown.

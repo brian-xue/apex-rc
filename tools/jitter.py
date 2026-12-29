@@ -1,21 +1,25 @@
 """Why does the picture shake? Reads recordings of web/e2e/jitter.mjs.
 
-    uv run python -m tools.jitter a.json b.json
+    uv run python -m tools.jitter a.json b.json [--together] [--max-slip 0.6]
 
 Motion looks smooth when the simulated time in the picture moves on by exactly the time until the display shows the next one. ``time error`` is how far
 each picture is from that. The rows below it say what that does on screen: by how many CSS pixels the step of the road (at the car, and 7 m ahead of it) and
 of the car differs from the step before. A car that speeds up or turns gives a little of its own.
+
+These rows leave out two kinds of pictures, and say how many: those next to a picture that was shown twice, and those with a sideslip of ``--max-slip`` [rad]
+or more. Above 0.8 rad the camera turns to where the car points: the picture swings, whatever the clock does. ``--max-slip 9`` leaves none of them out.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
-import sys
 
 import numpy as np
 
 COLS = "ts now end tick newest x y yaw v slip yaw_rate delta camx camy angle scale width height".split()
 SPEEDS = ((0, 6), (6, 11), (11, 16), (16, 25))
+MAX_SLIP = 0.6  # [rad]
 
 
 def load(path: str) -> tuple[dict, dict, np.ndarray, np.ndarray]:
@@ -54,10 +58,11 @@ def q(a) -> str:
     return " /".join(f"{z:5.2f}" for z in np.percentile(a, (50, 95, 99, 100))) if len(a) else "-"
 
 
-def report(path: str):
+def report(path: str) -> tuple[np.ndarray, dict]:
+    """-> the time error of each picture [ms], and what the rows need to know of it"""
     about, f, s, shown = load(path)
     each = np.diff(f["shown"])
-    tick = np.diff(f["tick"]) * 10
+    error = np.diff(f["tick"]) * 10 - each
     held = f["tick"] >= f["newest"] - 1e-9
     late = s[:, 1] - s[:, 0] * 10
     best = np.array([late[max(0, i - 199) : i + 1].min() for i in range(len(late))])
@@ -68,19 +73,40 @@ def report(path: str):
     print(f"  game: clock behind frame time   {q(f['now'] - f['ts'])} ms, picture ready after {q(f['end'] - f['ts'])}")
     print(f"  states: apart                   {q(np.diff(s[:, 1]))} ms, later than the best {q(late - best)}, lost {int(np.sum(np.diff(s[:, 0]) - 1))}")
     print(f"  estimate of the clock, change   {q(np.diff(best))} ms; frames that ran out of states: {held.sum()}")
-    print(f"  TIME ERROR of the picture       {q(tick - each)} ms")
-    v, turning, rows = f["v"][1:-1], np.abs(f["yaw_rate"][1:-1]) > 0.5, {k: (rough(z), z) for k, z in steps(f).items()}
-    even, waits = (each[1:] < 20) & (each[:-1] < 20), f["tick"][2:] < 0
-    parts = [("countdown         ", waits)]
+    size = np.hypot(*steps(f)["road"])[1:]
+    return error, dict({k: rough(z) for k, z in steps(f).items()}, size=size, v=f["v"][1:-1], turning=np.abs(f["yaw_rate"][1:-1]) > 0.5, slip=np.abs(f["slip"][1:-1]),
+                       even=(each[1:] < 20) & (each[:-1] < 20), waits=f["tick"][2:] < 0, back=np.diff(f["tick"])[1:] < 0)
+
+
+def table(error: np.ndarray, p: dict, max_slip: float):
+    print(f"  TIME ERROR of the picture       {q(error)} ms, above 5 ms: {np.sum(np.abs(error) > 5)}; pictures that went back in time: {p['back'].sum()}")
+    steady = p["slip"] < max_slip
+    print(f"  the rows leave out {np.sum(~steady)} of {len(steady)} pictures for |sideslip| >= {max_slip:g} rad, and {np.sum(steady & ~p['even'])} next to one shown twice")
+    parts = [("countdown         ", p["waits"])]
     for lo, hi in SPEEDS:
-        for name, where in (("straight", ~turning), ("corner", turning)):
-            parts.append((f"{lo:2d}-{hi:2d} m/s {name:8s}", (v >= lo) & (v < hi) & where & ~waits))
+        for name, where in (("straight", ~p["turning"]), ("corner", p["turning"])):
+            parts.append((f"{lo:2d}-{hi:2d} m/s {name:8s}", (p["v"] >= lo) & (p["v"] < hi) & where & ~p["waits"]))
     for name, where in parts:
-        m = where & even
+        m = where & p["even"] & steady
         if m.sum() > 20:
-            print(f"  {name} n{m.sum():5d} step {np.median(np.hypot(*rows['road'][1])[1:][m]):5.1f} px, uneven by:" + "".join(f"  {k} {q(r[m])}" for k, (r, _) in rows.items()))
+            print(f"  {name} n{m.sum():5d} step {np.median(p['size'][m]):5.1f} px, uneven by:" + "".join(f"  {k} {q(p[k][m])}" for k in ("road", "ahead", "car")))
+
+
+def main():
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("paths", nargs="+", metavar="recording.json")
+    a.add_argument("--max-slip", type=float, default=MAX_SLIP, help="[rad] pictures with this much sideslip or more are not in the rows by speed (%(default)s)")
+    a.add_argument("--together", action="store_true", help="one table for all recordings, as in docs/jitter.md, not one for each")
+    o = a.parse_args()
+    found = []
+    for path in o.paths:
+        found.append(report(path))
+        if not o.together:
+            table(*found[-1], o.max_slip)
+    if o.together:
+        print(f"\nAll {len(found)} together:")
+        table(np.concatenate([e for e, _ in found]), {k: np.concatenate([p[k] for _, p in found]) for k in found[0][1]}, o.max_slip)
 
 
 if __name__ == "__main__":
-    for p in sys.argv[1:]:
-        report(p)
+    main()
