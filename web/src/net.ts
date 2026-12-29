@@ -9,6 +9,7 @@ async function ask<T>(path: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new Error("The game service does not answer. Is car-game still running?");
   }
+  if (r.status === 401) location.assign("/login"); // deployed only: the session has ended
   if (!r.ok) {
     const d = await r.json().catch(() => ({}));
     throw new Error(typeof d.detail === "string" ? d.detail : `The service refused this (${r.status}).`);

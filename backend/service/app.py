@@ -1,4 +1,4 @@
-"""HTTP and WebSocket for one player on this computer.
+"""HTTP and WebSocket for one player: on this computer, or deployed and signed in (see access.py).
 
     GET  /v1/catalog                      tracks, opponents, settings, versions
     GET  /v1/tracks/{name}/preview        the shape of a track, for the menu
@@ -8,6 +8,8 @@
     GET  /v1/results/{replay}/telemetry   a lap as CSV and JSON, in the format of the research project
     GET  /v1/attempts/{id}                its status and, once ready, everything the client has to load
     WS   /v1/live                         input up, states and events down
+
+Deployed, also /login, and GET /v1/ready says 503 as long as nobody can play.
 """
 
 from __future__ import annotations
@@ -15,24 +17,26 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import re
+import os
 import secrets
+import signal
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs
 
 import numpy as np
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..paths import MAPS, REPO, asset
 from ..records.export import export
 from ..records.store import Store
+from .access import COOKIE, SESSION_S, Access, local
 from .link import Link
 
 STATIC = REPO / "backend/service/static"
-LOCAL = {"127.0.0.1", "localhost", "[::1]"}
+LOGIN = REPO / "backend/service/login.html"
 
 
 class DriverOrder(BaseModel):
@@ -90,7 +94,9 @@ class Order(BaseModel):
 class Game:
     """The state the service keeps: one simulation process, one race, one player."""
 
-    def __init__(self):
+    def __init__(self, supervised: bool = False):
+        self.supervised = supervised  # whoever started the service starts it again when it ends
+        self.dead = False  # the simulation has stopped
         self.catalog: dict | None = None
         self.ready = asyncio.Event()
         self.order: dict = {}
@@ -166,12 +172,16 @@ class Game:
         elif kind == "failed" and self.status.get("attempt") == m[1]:
             self.status = dict(self.status, status="failed", text=m[2])
         elif kind == "died":
+            self.dead = True
             for f in self.classes.values():
                 if not f.done():
                     f.set_result(None)
-            self.status = dict(self.status, status="failed", text="The simulation has stopped. Restart car-game.")
+            text = "The simulation has stopped. " + ("It is being started again. Try again in a moment." if self.supervised else "Restart car-game.")
+            self.status = dict(self.status, status="failed", text=text)
             if self.player:
-                self.player.event(dict(v=1, type="event", event="died"))
+                self.player.event(dict(v=1, type="event", event="died", reason=text))
+            if self.supervised:  # nobody sits at this computer to do it. The player hears of it first
+                asyncio.get_running_loop().call_later(1, os.kill, os.getpid(), signal.SIGTERM)
 
     async def save(self, attempt: str, meta: dict, table: np.ndarray):
         try:
@@ -212,31 +222,30 @@ class Player:
                 await self.socket.send_text(text)
 
 
-def _local(host: str | None) -> bool:
-    return bool(host) and re.sub(r":\d+$", "", host) in LOCAL
-
-
-def _allowed(headers) -> bool:
-    """Only the page this service serves. A website open in another tab may neither read nor drive."""
-    if not _local(headers.get("host")):
-        return False
-    origin = headers.get("origin")
-    return origin is None or urlsplit(origin).netloc == headers.get("host")
-
-
 def create() -> FastAPI:
+    access = Access.from_env()
+    deployed = access.origin is not None
+
     @contextlib.asynccontextmanager
     async def life(app: FastAPI):
-        app.state.game = Game()
+        app.state.game = Game(supervised=deployed)
         yield
+        await asyncio.gather(*app.state.game.saving, return_exceptions=True)  # a lap that has just ended
         app.state.game.close()
 
     app = FastAPI(title="car-game", lifespan=life, docs_url=None, redoc_url=None, openapi_url="/v1/openapi.json")
 
     @app.middleware("http")
-    async def only_local(request: Request, call_next):
-        if not _allowed(request.headers):
-            return JSONResponse(dict(detail="only from this computer"), 403)
+    async def guard(request: Request, call_next):
+        path, looks = request.url.path, request.method in ("GET", "HEAD")
+        if deployed and looks and path == "/v1/ready" and local(request.headers.get("host")):
+            return await call_next(request)  # the health check of the container
+        if not access.right_place(request.headers, acts=not looks):
+            return JSONResponse(dict(detail="only from its own page" if deployed else "only from this computer"), 403)
+        if path not in ("/login", "/v1/ready") and not access.signed_in(request.cookies):
+            if looks and "text/html" in request.headers.get("accept", ""):
+                return RedirectResponse("/login", 303)
+            return JSONResponse(dict(detail="Sign in first."), 401)
         return await call_next(request)
 
     def game() -> Game:
@@ -244,7 +253,37 @@ def create() -> FastAPI:
 
     @app.get("/v1/ready")
     async def ready():
-        return dict(ready=game().ready.is_set())
+        up = game().ready.is_set() and not game().dead
+        return JSONResponse(dict(ready=up), 200 if up or not deployed else 503)
+
+    if deployed:
+        page, one_at_a_time = LOGIN.read_text(), asyncio.Lock()
+
+        def login_page(problem: str = "", status: int = 200) -> HTMLResponse:
+            return HTMLResponse(page.replace("<!--problem-->", problem), status, headers={"Cache-Control": "no-store"})
+
+        @app.get("/login")
+        async def login():
+            return login_page()
+
+        @app.post("/login")
+        async def sign_in(request: Request):
+            body = b""
+            async for part in request.stream():
+                body += part
+                if len(body) > 4096:
+                    return login_page("That is too long.", 413)
+            address = request.client.host if request.client else ""
+            async with one_at_a_time:  # a flood of tries leaves the other processor to the simulation
+                if not access.may_try(address):
+                    return login_page("Too many wrong passwords. Try again in ten minutes.", 429)
+                given = parse_qs(body.decode(errors="replace")).get("password", [""])[0]
+                if not await asyncio.to_thread(access.right, given):
+                    access.wrong(address)
+                    return login_page("That is not the password.", 403)
+            r = RedirectResponse("/", 303)
+            r.set_cookie(COOKIE, access.session(), max_age=SESSION_S, secure=True, httponly=True, samesite="lax", path="/")
+            return r
 
     @app.get("/v1/catalog")
     async def catalog():
@@ -317,8 +356,8 @@ def create() -> FastAPI:
 
     @app.websocket("/v1/live")
     async def live(ws: WebSocket):
-        if not _allowed(ws.headers):
-            return await ws.close(4403, "only from this computer")
+        if not access.right_place(ws.headers, acts=True) or not access.signed_in(ws.cookies):
+            return await ws.close(4403, "only from its own page, signed in" if deployed else "only from this computer")
         await ws.accept()
         g = game()
         if g.player is not None:

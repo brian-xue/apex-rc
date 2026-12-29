@@ -1,8 +1,9 @@
-"""car-game play: start the game. car-game setup: get what it needs, once."""
+"""car-game play: start the game. car-game setup: get what it needs, once. car-game serve: for others to reach, see docs/deployment.md."""
 
 from __future__ import annotations
 
 import argparse
+import getpass
 import os
 import shutil
 import socket
@@ -30,7 +31,8 @@ def _free(port: int) -> bool:
             return False
 
 
-def play(a) -> int:
+def _complete(a) -> bool:
+    """Is everything here that a start needs? Says what is missing."""
     from .app import STATIC
 
     for part, name in (("mpc", a.mpc), ("policy", a.policy)):  # the simulation process inherits them
@@ -40,12 +42,18 @@ def play(a) -> int:
         check()
     except ValueError as e:
         print(e, file=sys.stderr)
-        return 1
+        return False
     if not (STATIC / "index.html").is_file() and not a.api_only:
         print("The client has not been built. Run: uv run car-game setup", file=sys.stderr)
-        return 1
+        return False
     if not (MAPS / "Austin/Austin_centerline.csv").is_file():
         print("The map of Austin is missing. Run: uv run car-game setup", file=sys.stderr)
+        return False
+    return True
+
+
+def play(a) -> int:
+    if not _complete(a):
         return 1
     port = next((p for p in range(a.port, a.port + 10) if _free(p)), None)
     if port is None:
@@ -70,6 +78,69 @@ def play(a) -> int:
 
     threading.Thread(target=wait_and_open, daemon=True).start()
     uvicorn.run("backend.service.app:create", factory=True, host="127.0.0.1", port=port, log_level="warning", ws_per_message_deflate=False)
+    return 0
+
+
+def serve(a) -> int:
+    """Behind a proxy that does HTTPS. Never without a password, whatever the address."""
+    from .access import ORIGIN, PASSWORD_FILE, Access
+
+    try:
+        access = Access.from_env()
+        if access.origin is None:
+            raise ValueError(f"car-game serve needs {ORIGIN} and {PASSWORD_FILE}, see docs/deployment.md. To play on this computer: car-game play")
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 1
+    if not _complete(a):
+        return 1
+
+    import uvicorn
+
+    print(f"Serving {access.origin} on {a.host}:{a.port}", flush=True)
+    # The address of a player comes from the proxy, which must be the only one that reaches this port. A player who has lost the connection is gone after 8 s, not 40
+    uvicorn.run("backend.service.app:create", factory=True, host=a.host, port=a.port, log_level="warning", ws_per_message_deflate=False, proxy_headers=True,
+                forwarded_allow_ips="*", ws_ping_interval=4, ws_ping_timeout=4, timeout_graceful_shutdown=5)
+    return 0
+
+
+def password(a) -> int:
+    """Asks for a password, or reads it from a pipe. Prints only its hash."""
+    from .access import hashed
+
+    given = getpass.getpass("New password: ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\n")
+    try:
+        print(hashed(given))
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 1
+    return 0
+
+
+def session(a) -> int:
+    """A session without the password, for measurements: whoever can run this on the server could change the password, too."""
+    from .access import Access
+
+    try:
+        access = Access.from_env()
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 1
+    if access.origin is None:
+        print("Nobody signs in to a local game.", file=sys.stderr)
+        return 1
+    print(access.session(a.minutes * 60))
+    return 0
+
+
+def backup(a) -> int:
+    """Everything that was driven, as a .tar.gz on stdout. Also while the game runs: the database is copied as it is at one moment."""
+    if sys.stdout.isatty():
+        print("Send this to a file: car-game backup > laps.tar.gz", file=sys.stderr)
+        return 1
+    from ..records.backup import write
+
+    write(sys.stdout.buffer)
     return 0
 
 
@@ -123,8 +194,17 @@ def main() -> int:
     q.add_argument("--no-policies", action="store_true", help=argparse.SUPPRESS)  # of older versions: the policies come with vendor/racing now
     q.add_argument("--reference", action="store_true", help="also get the policies for --policy sb3")
     q.add_argument("--no-client", action="store_true")
+    q = s.add_parser("serve", help="for a server: behind an HTTPS proxy, with a password")
+    q.add_argument("--host", default="127.0.0.1", help="the address to listen on. In a container: 0.0.0.0")
+    q.add_argument("--port", type=int, default=PORT)
+    q.add_argument("--api-only", action="store_true", help="without the client, for tests")
+    q.set_defaults(mpc=None, policy=None)
+    s.add_parser("password", help="make the hash for a password file")
+    s.add_parser("backup", help="write all laps, ghosts and the database to stdout, as a .tar.gz. To restore it, unpack it into the data folder")
+    q = s.add_parser("session", help="print the cookie of a new session, for measurements on a deployed game")
+    q.add_argument("--minutes", type=int, default=120)
     a = p.parse_args()
-    return play(a) if a.what == "play" else setup(a)
+    return dict(play=play, setup=setup, serve=serve, password=password, session=session, backup=backup)[a.what](a)
 
 
 if __name__ == "__main__":

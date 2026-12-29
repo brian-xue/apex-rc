@@ -2,9 +2,11 @@
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright-core";
+import { pageOf } from "./session.mjs";
 
+const url = process.argv[2] ?? "http://127.0.0.1:8017";
 const b = await chromium.launch({ channel: "chrome", args: ["--enable-gpu", "--use-angle=metal", "--autoplay-policy=no-user-gesture-required"] });
-const p = await b.newPage({ viewport: { width: 1280, height: 860 } });
+const p = await pageOf(b, url, { viewport: { width: 1280, height: 860 } });
 const problems = [], shots = process.env.SHOTS;
 p.on("pageerror", (e) => problems.push(String(e)));
 p.on("console", (m) => m.type() === "error" && problems.push(m.text()));
@@ -31,7 +33,7 @@ const tap = async (ms) => {
   }, ms);
 };
 try {
-  await p.goto(process.argv[2] ?? "http://127.0.0.1:8017");
+  await p.goto(url);
   await p.getByRole("button", { name: "Settings" }).click();
   await p.getByRole("heading", { name: "Keyboard handling" }).scrollIntoViewIfNeeded();
   assert.equal((await kept()).preset, "standard");

@@ -3,13 +3,15 @@
 //   node e2e/drive.mjs latency    steering keys at a standstill: key to first drawn wheel movement
 //   node e2e/drive.mjs retries    warm restarts: key to countdown
 //   node e2e/drive.mjs endurance  practice for 30 minutes: memory of all processes, clock, frames
+// A deployed game: node e2e/drive.mjs latency 150 https://game.example.com, with SESSION as in session.mjs (not endurance)
 // With driving assistance: ASSIST="Driving Coach" node e2e/drive.mjs lap
 import { execFileSync } from "node:child_process";
 import { chromium } from "playwright-core";
+import { pageOf } from "./session.mjs";
 
 const [what = "lap", amount = "", url = "http://127.0.0.1:8017"] = process.argv.slice(2);
 const browser = await chromium.launch({ channel: "chrome", headless: !process.env.HEADED, args: ["--enable-gpu", "--use-angle=metal", "--js-flags=--expose-gc"] });
-const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+const page = await pageOf(browser, url, { viewport: { width: 1920, height: 1080 } });
 const problems = [];
 page.on("console", (m) => { if (m.type() === "error") problems.push(m.text()); });
 page.on("pageerror", (e) => problems.push(String(e)));

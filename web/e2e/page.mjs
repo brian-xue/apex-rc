@@ -1,11 +1,13 @@
 // Chrome with the game in it, and what the browser tests do again and again.
 // On a shared computer (CI is set), the game may pause itself because it cannot keep real time. Then this drives on, as a player would, and counts it.
 import { chromium } from "playwright-core";
+import { pageOf } from "./session.mjs";
 
 export async function open() {
   const shots = process.env.SHOTS;
-  const b = await chromium.launch({ channel: "chrome", args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--enable-gpu", "--use-angle=metal"] });
-  const p = await b.newPage({ viewport: { width: 1440, height: 860 }, acceptDownloads: true });
+  const url = process.argv[2] ?? "http://127.0.0.1:8017";
+  const b = await chromium.launch({ channel: "chrome", args: [`--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE ${new URL(url).hostname}`, "--enable-gpu", "--use-angle=metal"] });
+  const p = await pageOf(b, url, { viewport: { width: 1440, height: 860 }, acceptDownloads: true });
   const problems = [], pauses = [];
   p.on("pageerror", (e) => problems.push(String(e)));
   p.on("console", (m) => m.type() === "error" && problems.push(m.text()));
@@ -22,8 +24,7 @@ export async function open() {
     });
   }
   return {
-    b, p, problems,
-    url: process.argv[2] ?? "http://127.0.0.1:8017",
+    b, p, problems, url,
     shot: (n) => (shots ? p.screenshot({ path: `${shots}/${n}.png` }) : null),
     click: (name, o = {}) => p.getByRole("button", { name, ...o }).first().click(),
     driving: () => p.waitForFunction(() => carGame.game.newest?.phase === "driving", null, { timeout: 40000 }),

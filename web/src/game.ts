@@ -141,7 +141,7 @@ export class Game {
       this.on.onSuspended(e.reason ?? "");
     } else if (e.event === "died") {
       this.close();
-      this.on.onFailure("The simulation has stopped. Restart car-game.");
+      this.on.onFailure(e.reason ?? "The simulation has stopped.");
       return;
     }
     this.on.onEvent(e.event, e);

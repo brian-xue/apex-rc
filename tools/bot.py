@@ -16,9 +16,16 @@ import urllib.request
 import numpy as np
 import websockets
 
+from backend.service.access import COOKIE
 
-def http(base, path, body=None):
-    r = urllib.request.Request(base + path, None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json"})
+
+def identity(base: str, session: str | None) -> dict:
+    """What a deployed game wants to see: who asks, and from which page. ``session``: what ``car-game session`` prints. A local game needs none."""
+    return {"Cookie": f"{COOKIE}={session}", "Origin": base} if session else {}
+
+
+def http(base, path, body=None, session=None):
+    r = urllib.request.Request(base + path, None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json", **identity(base, session)})
     with urllib.request.urlopen(r, timeout=120) as f:
         d = f.read()
         if f.headers.get("Content-Encoding") == "gzip":
@@ -93,22 +100,25 @@ class Paused(RuntimeError):
     """The game paused itself, for example because this computer fell behind."""
 
 
-async def race(base: str, order: dict, laps: int = 1, drive=None, on_state=None, timeout=200.0) -> dict:
-    """Prepares, starts, drives. -> {prepared, results, events, states, prepare_s, gaps}"""
+async def race(base: str, order: dict, laps: int = 1, drive=None, on_state=None, timeout=200.0, session=None, on_text=None) -> dict:
+    """Prepares, starts, drives. -> {prepared, results, events, states, prepare_s, gaps}. ``on_text(ws, text)`` sees every message first."""
     t0 = time.perf_counter()
-    a = await asyncio.to_thread(http, base, "/v1/attempts", order)
-    while (s := await asyncio.to_thread(http, base, f"/v1/attempts/{a['attempt']}"))["status"] == "preparing":
+    a = await asyncio.to_thread(http, base, "/v1/attempts", order, session)
+    while (s := await asyncio.to_thread(http, base, f"/v1/attempts/{a['attempt']}", None, session))["status"] == "preparing":
         await asyncio.sleep(0.05)
     if s["status"] != "ready":
         raise RuntimeError(s["text"])
     out = dict(prepared=s, prepare_s=time.perf_counter() - t0, results=[], events=[], states=0, arrivals=[])
-    course = await asyncio.to_thread(http, base, f"/v1/assets/courses/{s['course']}")
+    course = await asyncio.to_thread(http, base, f"/v1/assets/courses/{s['course']}", None, session)
     drive = drive or Bot(course)
     attempt, seq = s["attempt"], 0
-    async with websockets.connect(base.replace("http", "ws") + "/v1/live", max_size=None, origin=base) as ws:
+    headers = {k: v for k, v in identity(base, session).items() if k == "Cookie"}
+    async with websockets.connect(base.replace("http", "ws") + "/v1/live", max_size=None, origin=base, additional_headers=headers) as ws:
         await ws.send(json.dumps(dict(type="start")))
         async with asyncio.timeout(timeout):
             async for text in ws:
+                if on_text:
+                    await on_text(ws, text)
                 m = json.loads(text)
                 if m["type"] == "state" and m["attempt"] == attempt:
                     out["states"] += 1

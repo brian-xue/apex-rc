@@ -1,0 +1,20 @@
+# Only what the image needs. The build must never see local laps, secrets or design documents.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!.python-version
+!backend
+!tracks
+!web
+!vendor/racing
+backend/service/static
+**/__pycache__
+**/node_modules
+web/e2e
+vendor/racing/.git
+vendor/racing/docs
+vendor/racing/results
+vendor/racing/results_std
+vendor/racing/results_st_pacejka
+vendor/racing/tests

@@ -1,0 +1,62 @@
+# The game behind Caddy, which gets the certificate and does HTTPS. Settings come from the environment or from an .env file, see .env.example.
+# Only Caddy has ports. The game is reachable for Caddy alone.
+name: apex-rc
+
+x-logs: &logs # at most 50 MB per service
+  driver: local
+  options: { max-size: 10m, max-file: "5" }
+
+services:
+  game:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        RACING_VERSION: ${APEX_RACING:-} # git -C vendor/racing rev-parse HEAD
+    image: apex-rc:${APEX_VERSION:-local}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      CAR_GAME_ORIGIN: https://${APEX_HOST:?the public name of the game}
+      CAR_GAME_PASSWORD_FILE: /run/secrets/password
+    secrets: [password]
+    volumes:
+      - ${APEX_DATA:?the folder for laps, ghosts and the database}:/data
+      - cache:/cache # compiled code. May be deleted at any time
+    networks: [inside]
+    logging: *logs
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      APEX_HOST: ${APEX_HOST}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy:/config
+    networks: [inside, outside]
+    depends_on: [game]
+    logging: *logs
+
+networks:
+  inside: { internal: true } # the game never needs the internet
+  outside:
+
+volumes:
+  cache:
+  certificates: # keep it: Let's Encrypt limits how often it issues the same one
+  caddy:
+
+secrets:
+  password:
+    file: ${APEX_PASSWORD_FILE:?the file with the hash that car-game password made}

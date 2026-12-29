@@ -1,5 +1,6 @@
 """Rules, timing and ghosts, on the real Austin."""
 
+import contextlib
 import math
 
 import numpy as np
@@ -272,3 +273,29 @@ def test_only_what_is_held_at_the_start_counts(tmp_path, monkeypatch):
     tap()
     steer, accel = tick()
     assert steer == 0.0 and accel < 0.0
+
+
+def test_a_backup_holds_everything_and_can_be_unpacked_elsewhere(tmp_path, monkeypatch):
+    import io
+    import tarfile
+
+    from backend.paths import asset
+    from backend.records import backup
+    from backend.records.store import Store
+
+    monkeypatch.setenv("CAR_GAME_HOME", str(tmp_path / "here"))
+    with contextlib.closing(Store()) as s:
+        meta = dict(mode="race", handling="simcade", record_class="c", event=dict(key="k", track="Austin", direction="forward", grip=1.0), outcome="finished", valid=True, reason=None, ranked=True,
+                    laps=[], lap_time=30.0, splits=[10.0, 20.0, 30.0], complete=True)
+        mine = s.add("a", meta, np.zeros((3, len(COLUMNS))))
+        backup.write(out := io.BytesIO())  # while the game has the database open
+    backup.write(again := io.BytesIO())  # and after it has stopped
+    for data in (out, again):
+        data.seek(0)
+        there = tmp_path / f"there-{id(data)}"
+        with tarfile.open(fileobj=data) as t:
+            assert {"records.sqlite", f"replays/{mine['replay']}.json.gz"} == set(t.getnames())
+            t.extractall(there, filter="data")
+        monkeypatch.setenv("CAR_GAME_HOME", str(there))
+        with contextlib.closing(Store()) as s:
+            assert s.best("c")["replay"] == mine["replay"] and asset("replays", mine["replay"]).is_file()
