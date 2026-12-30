@@ -224,7 +224,7 @@ def test_what_changes_during_the_build_ends_it(server, then, how):
 @pytest.mark.parametrize("then", [(200, PLAYING), None], ids=["playing", "nothing in time"])
 @pytest.mark.parametrize("how", ["passed", "new"])
 def test_what_changes_after_the_build_keeps_the_old_version(server, then, how):
-    s = server(lambda log: then if "built" in log else (200, NOBODY))
+    s = server(lambda log: then if (s.note or {}).get("closed") else (200, NOBODY))  # the script closes the game before it asks for the last time
     r = s("update.sh", s.new if how == "new" else how)
     assert r.returncode == (how == "new") and "is built and waits" in r.stdout, r
     assert s.log.split() == ["build", "built"]
