@@ -56,6 +56,7 @@ try {
   await settle(); // Simcade brakes less while the wheels are turned
   await p.keyboard.down("s");
   await p.waitForTimeout(60);
+  await p.evaluate(() => new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)))); // a slow computer may not have drawn it yet
   assert.equal(await number("brake"), 100);
   await p.keyboard.up("s");
 
@@ -108,7 +109,11 @@ try {
   await p.waitForFunction(() => carGame.game.newest.v_mps === 0, null, { timeout: 5000 });
   const wheel = async (ms) => { // the most the front wheels turn for a tap
     await p.waitForFunction(() => Math.abs(carGame.game.newest.delta) < 1e-3);
-    await p.evaluate(() => { globalThis.most = 0; const look = () => { most = Math.max(most, carGame.game.newest?.delta ?? 0); requestAnimationFrame(look); }; look(); });
+    await p.evaluate(() => { // from every state, not from every picture: a slow computer draws too few to see a tap
+      const line = carGame.game.timeline, add = line.add;
+      globalThis.most = 0;
+      line.add = (s, now) => { most = Math.max(most, s.delta); add.call(line, s, now); };
+    });
     await p.keyboard.down("a");
     await p.waitForTimeout(ms);
     await p.keyboard.up("a");
