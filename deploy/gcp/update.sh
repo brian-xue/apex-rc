@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs on the VM as root and brings the game to another version. If the new one does not come up, the old one comes back.
-#   update.sh <commit> [--now]   this one, unless somebody plays. --now ends their race. apex.sh deploy does this
+# Nothing happens unless the game itself says that nobody plays. A game that does not answer, or not clearly, counts as one that somebody plays: only --now goes on then.
+#   update.sh <commit> [--now]   this one, unless somebody plays. --now does not ask, and ends their race. apex.sh deploy does this
 #   update.sh back [--now]       the version that ran before this one. It is still there, so nothing is built
 #   update.sh passed             the newest commit on main that has passed CI, once, and only while nobody plays
 #   update.sh on | off           a timer for `passed`, every five minutes
@@ -18,8 +19,25 @@ passed() { # GitHub tells everybody, so the VM needs no key
   curl -fsS -m 20 "$RUNS?branch=main&event=push&status=success&per_page=1" | grep -o '"head_sha": *"[0-9a-f]\{40\}"' | grep -o '[0-9a-f]\{40\}'
 }
 
-playing() { # a race is driven or prepared. One that has stood still for ten minutes does not count. A game that does not answer disturbs nobody
-  docker exec "$GAME" python -c "import json, urllib.request as u; exit(not json.load(u.urlopen('http://127.0.0.1:8017/v1/ready', timeout=4)).get('playing'))" 2>/dev/null
+state() { # nobody: the game says that nobody plays, or there is no game yet. playing: a race is driven or prepared; one that has stood still for ten minutes does not count. unclear: anything else
+  local there answer
+  for _ in 1 2 3; do # one answer that comes late says nothing yet
+    if there=$(timeout 10 docker ps -a --filter "name=^/$GAME\$" --format '{{.Names}}' 2>/dev/null); then
+      [ -n "$there" ] || { echo nobody; return; } # the first installation
+      answer=$(timeout 10 docker exec "$GAME" python -c "import json, urllib.request as u; print(json.dumps(json.load(u.urlopen('http://127.0.0.1:8017/v1/ready', timeout=4))['playing']))" 2>/dev/null) || answer=''
+      case $answer in false) echo nobody; return ;; true) echo playing; return ;; esac
+    fi
+    sleep 1
+  done
+  echo unclear
+}
+
+ask() { # <what does not happen now>. Goes on only if nobody plays
+  case $(state) in
+    nobody) ;;
+    playing) echo "Somebody plays, so $1. With --now, their race ends."; return 1 ;;
+    *) echo "The game does not say whether somebody plays, so $1. With --now, it is not asked."; return 1 ;;
+  esac
 }
 
 note() { # <since when an update waits> <whether nobody may begin a race>. After 30 minutes nobody may, either. It counts for 15 minutes, if this script should end before it takes it away
@@ -36,7 +54,7 @@ since() { # another commit may have waited before this one
 
 free() { # <since>. As soon as nobody may begin a race any more, it looks every ten seconds, so that this does not last longer than it must
   for _ in $(seq 24); do
-    playing || return 0
+    case $(state) in nobody) return 0 ;; unclear) return 1 ;; esac
     [ $(($(date +%s) - $1)) -ge 1800 ] || return 1
     sleep 10
   done
@@ -52,13 +70,13 @@ use() { # <commit>: its files and settings
   printf 'APEX_HOST=%s\nAPEX_DATA=%s\nAPEX_PASSWORD_FILE=%s\nAPEX_VERSION=%s\nAPEX_RACING=%s\n' "$APEX_HOST" "$ROOT/data" "$ROOT/password" "${1:0:12}" "$(git rev-parse "$1:vendor/racing")" >deploy/.env
 }
 
-build() { # [--now]. Stops as soon as somebody begins a race, and says 3: with a build beside it, a race stutters
+build() { # [--now]. Stops as soon as somebody begins a race, or may have, and says 3: with a build beside it, a race stutters
   local job
   git submodule update -q --init --depth 1 || return 1
   setsid docker compose -f deploy/compose.yaml build --quiet &
   job=$!
   while kill -0 "$job" 2>/dev/null; do
-    if [ "${1:-}" != --now ] && playing; then
+    if [ "${1:-}" != --now ] && [ "$(state)" != nobody ]; then
       kill -- "-$job" 2>/dev/null || true
       wait "$job" || true
       return 3
@@ -106,20 +124,21 @@ update() {
     [ "$commit" != "$(cat "$ROOT/passed" 2>/dev/null)" ] || exit 0 # had its turn: one that failed, or that was replaced by hand, does not come back
     git fetch -q --filter=blob:none origin main
     git merge-base --is-ancestor "$commit" FETCH_HEAD || die "$commit is not on main"
+    [ "$(state)" != unclear ] || { echo "$commit waits: the game does not say whether somebody plays"; exit 0; } # and no note: that would lock out everybody after half an hour, for no reason
     note "$waiting" false
     free "$waiting" || { echo "$commit waits: somebody plays"; exit 0; }
   else
     git fetch -q --filter=blob:none origin "$commit"
-    [ "$how" = --now ] || ! playing || die "Somebody plays, so nothing was done. With --now, their race ends."
+    [ "$how" = --now ] || ask "nothing was done" || exit 1
   fi
 
   echo "from ${before:-nothing} to $commit"
   use "$commit"
   build "$how" || code=$?
   if [ $code = 3 ]; then
-    [ "$1" = passed ] || die "Somebody has begun to play. The build was stopped, and the old version still runs."
+    [ "$1" = passed ] || die "Somebody has begun to play, or the game no longer says that nobody does. The build was stopped, and the old version still runs."
     note "$waiting" false
-    echo "$commit waits: somebody has begun to play, and the build was stopped"
+    echo "$commit waits: somebody has begun to play, or the game no longer says that nobody does. The build was stopped"
     exit 0
   elif [ $code != 0 ]; then
     rm -f "$NOTE" # nobody has to wait for a version that cannot be built
@@ -127,10 +146,10 @@ update() {
   fi
 
   note "$waiting" true # first this, then the question: so nobody can slip in between
-  if [ "$how" != --now ] && playing; then
-    if [ "$1" = passed ]; then note "$waiting" false; else rm -f "$NOTE"; fi
-    echo "$commit is built and waits: somebody plays"
-    [ "$1" = passed ] && exit 0 || exit 1
+  if [ "$how" != --now ] && ! ask "$commit is built and waits"; then
+    if [ "$1" = passed ]; then note "$waiting" false; exit 0; fi
+    rm -f "$NOTE"
+    exit 1
   fi
   [ "$1" != passed ] || echo "$commit" >"$ROOT/passed"
   change "$commit" "$before"
@@ -148,9 +167,9 @@ back() {
   commit=$(cat "$ROOT/previous" 2>/dev/null) || die "No version ran before this one."
   built "$commit" || die "The image of $commit is gone. This builds it again: update.sh $commit"
   note "$(date +%s)" true
-  if [ "$how" != --now ] && playing; then
+  if [ "$how" != --now ] && ! ask "nothing was done"; then
     rm -f "$NOTE"
-    die "Somebody plays, so nothing was done. With --now, their race ends."
+    exit 1
   fi
   echo "from $before back to $commit"
   use "$commit"
@@ -182,7 +201,7 @@ main() {
     off) systemctl disable --now apex-rc-update.timer ;;
     passed) update passed ;;
     back) back "${2:-}" ;;
-    *) [[ ${1:-} =~ ^[0-9a-f]{40}$ ]] || { sed -n '2,6s/^# \{0,1\}//p' "$0"; exit 1; }; update "$1" "${2:-}" ;;
+    *) [[ ${1:-} =~ ^[0-9a-f]{40}$ ]] || { sed -n '2,7s/^# \{0,1\}//p' "$0"; exit 1; }; update "$1" "${2:-}" ;;
   esac
   exit # an update may have replaced this file
 }

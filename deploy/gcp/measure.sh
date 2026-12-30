@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs on the VM as root: has this computer room for two players? It measures a version that is not installed, in containers and with laps of its own, and behind the same
-# proxy. The game stays as it is, and as soon as somebody plays there, this ends. Takes the rounds, and about eight minutes more.
+# proxy. The game stays as it is. This runs only while the game itself says that nobody plays, and ends as soon as somebody does, or as the game does not answer clearly.
+# Takes the rounds, and about eight minutes more.
 #   measure.sh <commit> [rounds] [minutes]     3 rounds of 10 minutes, if you do not say. What came out is in /srv/apex-rc/measured
 set -euo pipefail
 
@@ -8,29 +9,42 @@ ROOT=${APEX_ROOT:-/srv/apex-rc}
 REPOSITORY=${APEX_REPOSITORY:-https://github.com/brian-xue/apex-rc}
 GAME=apex-rc-game-1 NAME=apex-measure
 CONTROL=${APEX_CONTROL:-} # 1: after every round the same once more, without ghosts being made. The difference is what they cost
+ALONE=${APEX_ALONE:-} # 1: for a rehearsal on a computer that has no game which could be asked
 CPUS=${APEX_CPUS:-} # for a rehearsal on a larger computer: the processors that everything here gets, as in 0,1
 
-die() { echo "$*"; exit 1; }
+die() { echo "$*" >&2; exit 1; }
 
-at=''
-playing() { # asked from outside the container, which takes 5 ms of the processor and not 100. Docker is only asked for the address again when nobody answers
+at='' state=''
+look() { # state: nobody, playing, or unclear. Asked from outside the container, which takes 5 ms of the processor and not 100. Docker is only asked for the address again when nobody answers
   local answer
-  if [ -z "$at" ] || ! answer=$(curl -fsS -m 4 -H 'Host: 127.0.0.1' "http://$at:8017/v1/ready" 2>/dev/null); then
-    at=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$GAME" 2>/dev/null | cut -d' ' -f1)
-    [ -n "$at" ] && answer=$(curl -fsS -m 4 -H 'Host: 127.0.0.1' "http://$at:8017/v1/ready" 2>/dev/null) || return 1
+  if [ -n "$ALONE" ]; then
+    state=unclear
+    answer=$(timeout 10 docker ps -a --filter "name=^/$GAME\$" --format '{{.Names}}' 2>/dev/null) && [ -z "$answer" ] && state=nobody
+    return 0
   fi
-  grep -q '"playing": *true' <<<"$answer"
+  for _ in 1 2 3; do # one answer that comes late says nothing yet
+    [ -n "$at" ] || at=$(timeout 10 docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$GAME" 2>/dev/null | cut -d' ' -f1) || at=''
+    if [ -n "$at" ]; then
+      answer=$(curl -fsS -m 4 -H 'Host: 127.0.0.1' "http://$at:8017/v1/ready" 2>/dev/null | jq -c .playing 2>/dev/null) || answer=''
+      case $answer in false) state=nobody; return ;; true) state=playing; return ;; esac
+    fi
+    at=''
+    sleep 1
+  done
+  state=unclear
 }
 
-unless_somebody_plays() { # <command>
+while_nobody_plays() { # <command>
   local job
   setsid "$@" &
   job=$!
   while kill -0 "$job" 2>/dev/null; do
-    if playing; then
+    look
+    if [ "$state" != nobody ]; then
       docker rm -f "$NAME" >/dev/null 2>&1 || true
       kill -- "-$job" 2>/dev/null || true
       wait "$job" || true
+      [ "$state" = playing ] || die "The game no longer says that nobody plays. The measurement was ended."
       die "Somebody has begun to play. The measurement was ended."
     fi
     sleep 3
@@ -46,10 +60,15 @@ away() {
 
 main() {
   local commit=$1 rounds=${2:-3} minutes=${3:-10} source=$ROOT/measured/source to k good=0
-  [[ $commit =~ ^[0-9a-f]{40}$ ]] || { sed -n '2,4s/^# \{0,1\}//p' "$0"; exit 1; }
+  [[ $commit =~ ^[0-9a-f]{40}$ ]] || { sed -n '2,5s/^# \{0,1\}//p' "$0"; exit 1; }
   exec 9>"$ROOT/.updating"
   flock 9 # an update waits until this is over
-  if playing; then die "Somebody plays, so nothing was done."; fi
+  look
+  case $state in
+    nobody) ;;
+    playing) die "Somebody plays, so nothing was done." ;;
+    *) die "The game does not say that nobody plays, so nothing was done." ;;
+  esac
   trap away EXIT
   trap 'exit 143' TERM INT # so that it also cleans up when it is stopped
   away
@@ -60,7 +79,7 @@ main() {
   git fetch -q --filter=blob:none origin "$commit"
   git checkout -q --detach "$commit"
   git submodule update -q --init --depth 1
-  unless_somebody_plays docker build --quiet -t "$NAME" -f deploy/Dockerfile --build-arg "RACING_VERSION=$(git rev-parse HEAD:vendor/racing)" . >/dev/null
+  while_nobody_plays docker build --quiet -t "$NAME" -f deploy/Dockerfile --build-arg "RACING_VERSION=$(git rev-parse HEAD:vendor/racing)" . >/dev/null
 
   to=$ROOT/measured/${commit:0:12}-$(date -u +%Y%m%dT%H%M%SZ)
   mkdir "$to"
@@ -75,7 +94,7 @@ main() {
     local name=$1 code=0
     shift
     printf '\n== %s\n' "$name"
-    unless_somebody_plays docker exec "$NAME" python -m tools.measure_sessions --port 8017 --proxy 443 --home /data --out "/data/$name.json" "$@" || code=$?
+    while_nobody_plays docker exec "$NAME" python -m tools.measure_sessions --port 8017 --proxy 443 --home /data --out "/data/$name.json" "$@" || code=$?
     docker cp -q "$NAME:/data/$name.json" "$to/" || return 1
     return $code
   }

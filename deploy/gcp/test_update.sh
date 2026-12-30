@@ -94,11 +94,21 @@ begin # and now somebody can
 ends
 [ -z "$(deploy/gcp/update.sh passed)" ] # it has had its turn
 
-say "Somebody begins a race while a new version is being built"
+say "A game that does not answer may be one that somebody plays"
 git checkout -q --detach "$good"
 sed -i 's/^EXPOSE 8017/RUN sleep 987\n&/' deploy/Dockerfile
 slow=$(commit 'Takes long to build')
 passes "$slow"
+docker pause "$GAME"
+deploy/gcp/update.sh passed | tee "$LOG"
+grep -q "does not say" "$LOG"
+refused deploy/gcp/update.sh "$good"
+refused deploy/gcp/update.sh back
+[ ! -e "$APEX_ROOT/data/update.json" ]
+docker unpause "$GAME"
+for _ in $(seq 30); do docker exec "$GAME" python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8017/v1/ready', timeout=4)" 2>/dev/null && break; sleep 1; done
+
+say "Somebody begins a race while a new version is being built"
 deploy/gcp/update.sh passed >"$LOG" 2>&1 &
 job=$!
 for _ in $(seq 120); do pgrep -f '^sleep 987' >/dev/null && break; sleep 1; done
