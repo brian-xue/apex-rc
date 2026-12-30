@@ -78,9 +78,8 @@ def inside(port: int):
     from backend.service import app as service
     from backend.service import link
 
-    link.Link.target = staticmethod(simulation) if hasattr(link.Link, "target") else None
-    if link.Link.target is None:
-        link.worker.main, main = simulation, link.worker.main  # noqa: F841 - an older game: the process gets this function instead
+    getattr(link, "worker", None) or sys.modules["backend.service.game"].worker  # both versions start their simulation by this name
+    sys.modules["backend.simulation.worker"].main = simulation
     app = service.create()
 
     @app.post("/v1/measure/save")

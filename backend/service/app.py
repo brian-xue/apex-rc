@@ -17,6 +17,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import pathlib
+import sys
 from urllib.parse import parse_qs
 
 import numpy as np
@@ -26,13 +28,18 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from ..paths import MAPS, REPO, asset
-from ..records.export import export
 from .access import COOKIE, SESSION_S, Access, local
 from .game import Game, Player
+from .link import Refused
 from .orders import Assist, Order
 
 STATIC = REPO / "backend/service/static"
 LOGIN = REPO / "backend/service/login.html"
+
+
+def shape(centerline: pathlib.Path) -> dict:
+    p = np.loadtxt(centerline, delimiter=",", comments="#", usecols=(0, 1))[::4]
+    return dict(points=np.round(p, 2).ravel().tolist(), length=round(float(np.hypot(*np.diff(np.r_[p, p[:1]], axis=0).T).sum()), 1))
 
 
 def create() -> FastAPI:
@@ -41,6 +48,7 @@ def create() -> FastAPI:
 
     @contextlib.asynccontextmanager
     async def life(app: FastAPI):
+        sys.setswitchinterval(0.001)  # a thread that reads old laps gives way to the states of a race after 1 ms, not 5
         app.state.game = Game(supervised=deployed)
         yield
         await asyncio.gather(*app.state.game.saving, return_exceptions=True)  # a lap that has just ended
@@ -112,8 +120,7 @@ def create() -> FastAPI:
         f = MAPS / name / f"{name}_centerline.csv"
         if not f.is_file():
             raise HTTPException(404, "this map is not installed")
-        p = np.loadtxt(f, delimiter=",", comments="#", usecols=(0, 1))[::4]
-        return dict(points=np.round(p, 2).ravel().tolist(), length=round(float(np.hypot(*np.diff(np.r_[p, p[:1]], axis=0).T).sum()), 1))
+        return await asyncio.to_thread(shape, f)
 
     @app.get("/v1/assets/{kind}/{name}")
     async def assets(kind: str, name: str):
@@ -140,8 +147,8 @@ def create() -> FastAPI:
         return s
 
     @app.get("/v1/results")
-    async def results(limit: int = 200, bests: bool = False):
-        return dict(results=game().store.bests() if bests else game().store.history(min(max(limit, 1), 1000)))
+    def results(limit: int = 200, bests: bool = False):  # in a thread, and without FastAPI's own way to JSON: 200 laps held up a race for 70 ms
+        return JSONResponse(dict(results=game().store.bests() if bests else game().store.history(min(max(limit, 1), 1000))))
 
     @app.get("/v1/best")
     async def best(track: str, direction: str = "forward", grip: float = 1.0, handling: str = "simulation", assist: str = "off", pace: float = 0.6):
@@ -161,12 +168,14 @@ def create() -> FastAPI:
     @app.get("/v1/results/{replay}/telemetry")
     async def telemetry(replay: str):
         try:
-            data = asset("replays", replay).read_bytes()
-        except (ValueError, OSError) as e:
-            raise HTTPException(404, "no such lap") from e
+            there = asset("replays", replay).is_file()
+        except ValueError:
+            there = False
+        if not there:
+            raise HTTPException(404, "no such lap")
         try:
-            name, z = await asyncio.to_thread(export, data)
-        except (ValueError, KeyError, OSError) as e:
+            name, z = await game().exported(replay)
+        except Refused as e:
             raise HTTPException(422, "the recording is damaged") from e
         return Response(z, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}.zip"'})
 

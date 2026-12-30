@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import os
 import secrets
@@ -11,11 +12,15 @@ import signal
 import numpy as np
 from fastapi import HTTPException, WebSocket
 
-from ..records.store import Store
-from .link import Link
+from ..backends import check
+from ..records import packer
+from ..records.store import Store, described, write_recording
+from ..simulation import worker
+from .link import Helper, Link, Lost
 from .orders import Assist, Order
 
 LOADING_S, OPENING_S = 3.0, 10.0  # a page asks for the race it has ordered many times a second, or once if it is hidden. Then it loads course and ghost, and connects
+PACKING_S, EXPORT_S = 15.0, 30.0  # after that, the packer hangs. On the server it needs 0.1 and 0.4 s
 GOODBYE_S = 1.0  # how long an order waits for the player to leave: the goodbye of a page may arrive after its next order
 
 
@@ -33,7 +38,9 @@ class Game:
         self.window: str | None = None  # who has ordered the race that nobody drives yet
         self.kept_until = 0.0  # and until when it waits for that page. 0: it has connected
         self.store = Store()
-        self.link = Link(self.heard)
+        check()  # what is wrong here would only end the new process, and nobody would hear why
+        self.link = Link(worker.main, self.heard, "simulation")
+        self.packer = Helper(packer.main, "packer")
         self.saving: set[asyncio.Task] = set()
         self.classes: dict[tuple, asyncio.Future] = {}  # conditions -> their record class, as the simulation works it out
 
@@ -116,6 +123,9 @@ class Game:
                 f.set_result(m[2])
         elif kind == "ready":
             self.catalog = m[1]
+            if not self.ready.is_set():  # nobody plays yet
+                gc.collect()
+                gc.freeze()  # all that is loaded stays. The collector went through it once a minute or so, and held up a race for 70 to 90 ms
             self.ready.set()
         elif kind == "status" and self.status.get("attempt") == m[1]:
             self.status = dict(self.status, text=m[2])
@@ -136,15 +146,34 @@ class Game:
                 asyncio.get_running_loop().call_later(1, os.kill, os.getpid(), signal.SIGTERM)
 
     async def save(self, attempt: str, meta: dict, table: np.ndarray):
+        about = described(attempt, meta)
         try:
-            out = await asyncio.to_thread(self.store.add, attempt, meta, table)
+            await self.pack(table, about)
+            out = await asyncio.to_thread(self.store.enter, about)
         except Exception as e:  # noqa: BLE001 - disk full, for example: the player keeps the old best and is told
             out = dict(saved=False, error=str(e))
         if self.player:
             self.player.event(dict(v=1, type="saved", attempt=attempt, **out))
 
+    async def pack(self, table: np.ndarray, about: dict):
+        """Writes a recording. A lap does not depend on the helper."""
+        for _ in range(2):  # writing the same file twice does no harm
+            try:
+                return await self.packer.ask("pack", table, about, within_s=PACKING_S)
+            except Lost:
+                continue
+        await asyncio.to_thread(write_recording, table, about)  # holds up the states of a race for a moment
+
+    async def exported(self, replay: str) -> tuple[str, bytes]:
+        """(name, zip file). Refused: the recording is damaged."""
+        try:
+            return await self.packer.ask("export", replay, within_s=EXPORT_S)
+        except Lost as e:  # the page can ask again. In the service, it would hold up every race
+            raise HTTPException(503, "The download could not be made. Try again in a moment.") from e
+
     def close(self):
         self.link.close()
+        self.packer.close()
         self.store.close()
 
 

@@ -13,7 +13,8 @@ import threading
 
 import numpy as np
 
-from ..paths import asset, data_dir
+from ..paths import asset, data_dir, write_atomically
+from ..race.recording import pack
 
 
 def separate_paces(db: sqlite3.Connection):
@@ -51,6 +52,15 @@ SCHEMA = (  # one step per version of the database: SQL, or a function
 KEEP_FAILED = 30  # recordings of laps that did not count: only the newest stay, their history entries all do
 
 
+def described(attempt: str, meta: dict) -> dict:
+    """What is kept of a lap that has just ended. Its recording gets the name ``id``."""
+    return {**meta, "kind": "human", "id": secrets.token_hex(8), "attempt": attempt, "event_key": meta["event"]["key"], "label": "You"}
+
+
+def write_recording(table: np.ndarray, about: dict):
+    write_atomically(asset("replays", about["id"]), pack(table, about))
+
+
 class Store:
     def __init__(self):
         self.lock = threading.Lock()
@@ -78,15 +88,16 @@ class Store:
 
     # ------------------------------------------------------------------ writing
     def add(self, attempt: str, meta: dict, table: np.ndarray) -> dict:
-        """-> {saved, replay, best, previous, record}. ``best``: this lap is the new personal best of its class, ``record``."""
-        from ..paths import write_atomically
-        from ..race.recording import pack
+        """Recording and entry, one after the other. The service does the same, but has the recording written by another process."""
+        about = described(attempt, meta)
+        write_recording(table, about)
+        return self.enter(about)
 
-        replay = secrets.token_hex(8)
+    def enter(self, about: dict) -> dict:
+        """The lap whose recording has been written. -> {saved, replay, best, previous, record}. ``best``: it is the new personal best of its class, ``record``."""
+        meta, attempt, replay = about, about["attempt"], about["id"]
         time = meta["lap_time"] if meta["valid"] else None
         counts = time is not None and meta["ranked"] and meta["complete"]
-        about = {**meta, "kind": "human", "id": replay, "attempt": attempt, "event_key": meta["event"]["key"], "label": "You"}
-        write_atomically(asset("replays", replay), pack(table, about))
         with self.lock, self.db:
             old = self._best(meta["record_class"])
             e = meta["event"]
