@@ -40,8 +40,9 @@ export const course = (id: string) => asset<Course>(`/v1/assets/courses/${id}`);
 export const ghost = (id: string) => asset<Recording>(`/v1/assets/ghosts/${id}`);
 export const replay = (id: string) => asset<Recording>(`/v1/assets/replays/${id}`);
 
+const PAGE = Array.from(crypto.getRandomValues(new Uint32Array(2)), (n) => n.toString(16)).join("-"); // this window: only the one that has ordered a race may replace it
 export async function prepare(order: Order, say: (text: string) => void, alive: () => boolean): Promise<Prepared> {
-  const headers = { "Content-Type": "application/json" };
+  const headers = { "Content-Type": "application/json", "X-Window": PAGE };
   const { attempt } = await ask<{ attempt: string }>("/v1/attempts", { method: "POST", headers, body: JSON.stringify(order) });
   while (alive()) {
     const s = await ask<Prepared | { status: "preparing" | "failed"; text: string }>(`/v1/attempts/${attempt}`);
@@ -56,8 +57,8 @@ export async function prepare(order: Order, say: (text: string) => void, alive: 
 export class Live {
   private ws: WebSocket;
   private seq = 0;
-  constructor(onMessage: (m: Message) => void, onClose: (why: string) => void, onOpen: () => void) {
-    this.ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/v1/live`);
+  constructor(attempt: string, onMessage: (m: Message) => void, onClose: (why: string) => void, onOpen: () => void) {
+    this.ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/v1/live?attempt=${attempt}`);
     this.ws.onopen = onOpen;
     this.ws.onmessage = (e) => onMessage(JSON.parse(e.data));
     this.ws.onclose = (e) => onClose(e.reason || "The connection to the simulation was lost.");

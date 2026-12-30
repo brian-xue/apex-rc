@@ -9,7 +9,7 @@ Everything is JSON. Positions are map metres, time is seconds or 10 ms ticks (ti
 | `GET /v1/ready` | `{"ready": true}` once the simulation process is up |
 | `GET /v1/catalog` | Tracks, directions, road conditions, opponents, controllers, policies, versions (`mpc` and `policy` say who computes the AI) |
 | `GET /v1/tracks/{name}/preview` | Outline of a track for the menu |
-| `POST /v1/attempts` | Prepares a race. Body: `mode` (`race`, `practice`, `personal`, `watch`), `track`, `direction`, `grip`, `handling`, `power` (share of the grip that a full pedal asks for), `keyboard` (`{"preset", "steering", "release", "throttle", "brake", "progressive"}`, see [keyboard handling](../docs/keyboard.md); without it, the standard), `device` (for the history), `opponent` (`{"level": …}` or `{"driver": {…}}`), `assist` (`{"mode": "off", "speed", "steering" or "coach", "pace": 0.5 to 1, "guides": […]}`, see [driving assistance](../docs/assistance.md); without it, off). Answer: `{"attempt", "status": "preparing"}` |
+| `POST /v1/attempts` | Prepares a race. Body: `mode` (`race`, `practice`, `personal`, `watch`), `track`, `direction`, `grip`, `handling`, `power` (share of the grip that a full pedal asks for), `keyboard` (`{"preset", "steering", "release", "throttle", "brake", "progressive"}`, see [keyboard handling](../docs/keyboard.md); without it, the standard), `device` (for the history), `opponent` (`{"level": …}` or `{"driver": {…}}`), `assist` (`{"mode": "off", "speed", "steering" or "coach", "pace": 0.5 to 1, "guides": […]}`, see [driving assistance](../docs/assistance.md); without it, off). Answer: `{"attempt", "status": "preparing"}`. 409, and nothing changes, while another window has a race: see [one window at a time](#one-window-at-a-time) |
 | `GET /v1/attempts/{id}` | `preparing` with a `text`, `failed` with a `text`, or `ready` with the ids of course and ghost, the start, the personal best and, with assistance, the recommended line (`guide`: `points` `[x, y, …]` every `step` metres, `length`) |
 | `GET /v1/assets/{courses\|ghosts\|replays}/{id}` | gzip'd JSON that never changes |
 | `GET /v1/results`, `DELETE /v1/results/{replay}` | The newest laps (`limit`, 200 without it), or with `bests=true` every personal best, however old; forget a lap |
@@ -20,9 +20,19 @@ The service answers only to its own page: `Host` must be this computer and `Orig
 
 [Deployed](../docs/deployment.md), `Host` must be the public name, and everything but `/login` and `GET /v1/ready` needs a session: without one, 401, or for a page the way to `/login`. `POST`, `DELETE` and the WebSocket must name the page in `Origin`. `GET /v1/ready` answers 503 as long as nobody can play.
 
+### One window at a time
+
+A window names itself with the header `X-Window`, any text of its own up to 64 characters. The game belongs to it from its `POST /v1/attempts` until it leaves the race:
+
+- While it loads the race, it asks for `GET /v1/attempts/{id}` again and again. When it has not asked for 3 s, or has not connected 10 s after `ready`, the race is given up. Until then it may order another race, which replaces the first.
+- While it is connected, in a race, paused or looking at the result, nobody else gets a race.
+- A race that has failed, or that is only watched and is ready, belongs to nobody.
+
+Everybody else, also a request without the header, gets 409 after waiting 1 s for the player to leave. The window itself waits up to 10 s, in case its last connection broke and that has not been noticed yet.
+
 ## WebSocket `/v1/live`
 
-One player at a time. A second connection is closed with code 4409.
+One player at a time. A second connection is closed with code 4409. `/v1/live?attempt={id}` connects only to this race, and is closed with code 4410 when there has been another one since.
 
 To the service:
 
