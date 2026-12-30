@@ -11,11 +11,12 @@ runs() { docker ps --filter "name=$GAME" --filter health=healthy --format '{{.Im
 commit() { git -c user.name=ci -c user.email=ci@localhost commit -qam "$1"; git update-ref refs/heads/main HEAD; git rev-parse HEAD; }
 refused() { if "$@" >"$LOG" 2>&1; then cat "$LOG"; echo "this should have been refused"; exit 1; fi; cat "$LOG"; }
 ask() { curl -sk -o "$APEX_ROOT/answer" -w '%{http_code}' -H "Cookie: __Host-apex=$session" -H "Origin: $AT" -H "Content-Type: application/json" "$@"; }
-begin() { # a race that somebody prepares, and keeps
+begin() { # [file]. A race that somebody prepares, and keeps as long as the file is there
+  local plays=${1:-$APEX_ROOT/plays}
   session=$(docker exec "$GAME" car-game session)
   for _ in $(seq 40); do [ "$(ask -d '{"track": "Austin", "mode": "practice"}' $AT/v1/attempts)" = 200 ] && break; sleep 0.5; done
   id=$(jq -er .attempt "$APEX_ROOT/answer")
-  (while [ -f "$APEX_ROOT/plays" ]; do curl -sk -o /dev/null -H "Cookie: __Host-apex=$session" "$AT/v1/attempts/$id"; sleep 0.3; done) &
+  (while [ -f "$plays" ]; do curl -sk -o /dev/null -H "Cookie: __Host-apex=$session" "$AT/v1/attempts/$id"; sleep 0.3; done) &
 }
 ends() { rm -f "$APEX_ROOT/plays"; sleep 11; } # a page that has not connected keeps its race for ten seconds
 passes() { mkdir -p "$APEX_ROOT/github"; echo "{\"workflow_runs\": [{\"head_sha\": \"$1\"}]}" >"$APEX_ROOT/github/runs.json"; }
@@ -59,9 +60,12 @@ passes "$newest"
 trap 'kill %1 2>/dev/null || true' EXIT
 sleep 1
 
-say "While somebody plays, nothing happens"
-touch "$APEX_ROOT/plays"
+say "While two people play, there is no room for a third, and nothing else happens"
+touch "$APEX_ROOT/plays" "$APEX_ROOT/plays-too"
 begin
+begin "$APEX_ROOT/plays-too"
+[ "$(ask -d '{"track": "Austin", "mode": "practice"}' $AT/v1/attempts)" = 409 ]
+jq -e '.detail | contains("All places are taken")' "$APEX_ROOT/answer"
 refused deploy/gcp/update.sh "$good"
 refused deploy/gcp/update.sh back
 [ ! -e "$APEX_ROOT/data/update.json" ]
@@ -70,12 +74,18 @@ grep -q "waits: somebody plays" "$LOG"
 jq -e '.closed == false' "$APEX_ROOT/data/update.json"
 runs "$next"
 
+say "One of them leaves, and the update waits for the other"
+ends
+deploy/gcp/update.sh passed
+refused deploy/gcp/update.sh "$good"
+runs "$next"
+
 say "When it has waited for half an hour, nobody begins a race, and it comes as soon as the last one is over"
 jq -c '.since -= 1800' "$APEX_ROOT/data/update.json" | sed 's/:/: /g; s/,/, /g' >"$APEX_ROOT/data/.changed"
 mv "$APEX_ROOT/data/.changed" "$APEX_ROOT/data/update.json"
 [ "$(ask -d '{"track": "Austin", "mode": "practice"}' $AT/v1/attempts)" = 503 ]
 jq -e '.detail | contains("new version")' "$APEX_ROOT/answer"
-(sleep 5; rm -f "$APEX_ROOT/plays") &
+(sleep 5; rm -f "$APEX_ROOT/plays-too") &
 deploy/gcp/update.sh passed
 runs "$newest"
 [ ! -e "$APEX_ROOT/data/update.json" ]
