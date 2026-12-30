@@ -2,12 +2,14 @@
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright-core";
+import { drivesOn } from "./page.mjs";
 import { pageOf } from "./session.mjs";
 
 const url = process.argv[2] ?? "http://127.0.0.1:8017";
 const b = await chromium.launch({ channel: "chrome", args: ["--enable-gpu", "--use-angle=metal", "--autoplay-policy=no-user-gesture-required"] });
 const p = await pageOf(b, url, { viewport: { width: 1280, height: 860 } });
-const problems = [], shots = process.env.SHOTS;
+const problems = [], pauses = [], shots = process.env.SHOTS;
+await drivesOn(p, pauses);
 p.on("pageerror", (e) => problems.push(String(e)));
 p.on("console", (m) => m.type() === "error" && problems.push(m.text()));
 const shot = async (name) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.screenshot({ path: `${shots}/${name}.png` }); } };
@@ -16,8 +18,7 @@ const number = async (bar) => parseFloat(await p.locator(`.row[data-bar=${bar}] 
 const settle = () => p.waitForFunction(() => document.querySelector(".row[data-bar=wheel] output").textContent === "0.0°", null, { timeout: 3000 });
 const slider = (name) => p.locator("label.slider", { hasText: name }).locator("input");
 const preset = (name) => p.locator(".keyboard .options label", { hasText: name }).first();
-/** The most steering that a tap of this length gives in the preview [degrees]. */
-/** How far the wheels turn when the key is held for so long: the most of three times. A busy computer holds it much longer, or draws nothing at the peak, and that says nothing about the setting. */
+/** How far the wheels turn in the preview when the key is held for so long [degrees]: the most of three times. A busy computer holds it much longer, or draws nothing at the peak, and that says nothing about the setting. */
 const tap = async (ms) => {
   const seen = [];
   for (let tries = 0; seen.length < 3 && tries < 20; tries++) {
