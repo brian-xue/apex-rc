@@ -6,7 +6,7 @@ import * as net from "./net.ts";
 import { Perf } from "./perf.ts";
 import type { Renderer } from "./scene.ts";
 import type { Settings } from "./settings.ts";
-import { FrameClock, Timeline, Trace } from "./timeline.ts";
+import { AHEAD, FrameClock, Timeline, Trace } from "./timeline.ts";
 import type { CarState, Course, EventMessage, Message, Order, Prepared, SavedMessage } from "./types.ts";
 import type { Hud } from "./ui/hud.ts";
 
@@ -164,8 +164,9 @@ export class Game {
     if (this.hidden) return;
     const began = performance.now(), newest = this.timeline.newest, tl = this.timeline;
     this.send(false);
-    if (newest) this.drawn = Math.max(this.drawn, tl.tick(now)); // after a pause, the timeline may ask for a time a few ms before the last picture: the car would step back
-    const tick = newest ? this.drawn : 0, car = tl.at(tick), t = tick / 100, driving = newest?.phase === "driving" && !this.standing && !this.ending;
+    const going = newest?.phase === "driving" || newest?.phase === "countdown", more = going && !this.standing && !this.ending; // more states are to come: when one is late, the car goes on as it did
+    if (newest) this.drawn = Math.max(this.drawn, tl.tick(now, more ? AHEAD : 0)); // after a pause, the timeline may ask for a time a few ms before the last picture: the car would step back
+    const tick = newest ? this.drawn : 0, car = tl.at(more ? tick : Math.min(tick, newest?.tick ?? 0)), t = tick / 100, driving = newest?.phase === "driving" && !this.standing && !this.ending;
     const mode = this.prepared!.mode, ghost = this.ghost && tick >= 0 && mode !== "practice" ? this.ghost.pose(t) : null;
     const over = this.ghost ? t - this.ghost.duration : 0;
     const help = this.prepared!.assist, view = help ? newest?.assist : undefined, counting = newest?.phase === "countdown" && !this.standing;

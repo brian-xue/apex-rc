@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { STANDARD_PAD, padSteer, pedal, shaped } from "./input.ts";
 import { gap, lapTime } from "./format.ts";
-import { BEHIND_MS, FrameClock, Timeline, Trace, turn } from "./timeline.ts";
+import { AHEAD, BEHIND_MS, FrameClock, Timeline, Trace, turn } from "./timeline.ts";
 import type { Recording, StateMessage } from "./types.ts";
 
 const state = (tick: number, x: number, yaw = 0) => ({ type: "state", tick, x, y: 0, yaw, delta: 0, v_mps: 8, phase: "driving" }) as unknown as StateMessage;
@@ -14,6 +14,32 @@ test("poses are interpolated 15 ms in the past and never run ahead", () => {
   assert.ok(Math.abs(t.at(10.25)!.x - 10.25) < 1e-9);
   assert.equal(t.tick(5000), 19);
   assert.equal(t.at(19)!.x, 19);
+});
+/** A car in a bend at 8 m/s, as the simulation tells it. */
+const bend = (tick: number) => { const r = 1.6, v = 8, a = (r * tick) / 100; return { ...state(tick, (v / r) * Math.sin(a)), y: (v / r) * (1 - Math.cos(a)), yaw: a, yaw_rate: r, slip: 0, v_mps: v } as StateMessage; };
+test("when states are late, the car goes on as it did, and not for long", () => {
+  const t = new Timeline();
+  for (let k = 0; k <= 20; k++) t.add(bend(k), 1000 + 10 * k);
+  const silent = (ms: number) => t.tick(1200 + BEHIND_MS + ms, AHEAD), off = (tick: number) => { const a = t.at(tick)!, b = bend(tick); return Math.hypot(a.x - b.x, a.y - b.y); };
+  assert.equal(silent(90), 29);
+  assert.ok(off(29) < 0.01 && Math.abs(t.at(29)!.yaw - bend(29).yaw) < 1e-9, `${off(29)}`);
+  assert.ok(Math.hypot(t.at(29)!.x - bend(20).x, t.at(29)!.y - bend(20).y) > 0.6); // it did not stand still
+  assert.equal(silent(5000), 20 + AHEAD); // the connection is gone: it stops
+  assert.deepEqual(t.at(500), t.at(20 + AHEAD));
+  assert.equal(t.tick(5000), 20); // where no more states are to come, it stays at the last one
+});
+test("as long as states arrive in time, nothing is guessed", () => {
+  const t = new Timeline();
+  let last = -Infinity;
+  for (let k = 0; k <= 300; k++) {
+    t.add(bend(k), 1000 + 10 * k + (k % 5) * 2);
+    for (const now of [1000 + 10 * k + 8.1, 1000 + 10 * k + 9.9]) {
+      const with_ = t.tick(now, AHEAD);
+      assert.equal(with_, t.tick(now));
+      assert.ok(with_ <= k && with_ >= last);
+      last = with_;
+    }
+  }
 });
 test("old and repeated states are ignored", () => {
   const t = new Timeline();
