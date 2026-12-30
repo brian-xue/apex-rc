@@ -4,7 +4,7 @@ Two people can play at the same time, each in a window of their own and alone in
 
 **How.** Each race has a simulation, a process of its own. `SESSIONS` in `backend/service/game.py` says how many there are. Everything beside a race is done elsewhere: courses and ghosts by the builder, which only gets the time that nobody else wants, and laps and downloads by the packer ([what that brought](stalls.md)). A third window is told after a second that all places are taken. Clicking into another window still pauses a race, so one person with two windows switches between two races and does not drive both.
 
-**Not measured on the server yet.** All figures below come from GitHub's computers, slowed down to about the speed of the server. They say that two races fit, and how much slower a computer may be until they do not. Only a measurement on the server says which side it is on.
+**Not measured on the server yet, and it may fail there.** All figures below come from GitHub's computers, slowed down to about the speed of the server. Two races fit when a tick takes up to 2.0 ms beside each other, and do not when it takes 2.4 or more. How fast a single race is does not tell which it will be: [one computer](#the-whole-measurement-rehearsed) was as fast as the server with one race, and too slow for two. Only a measurement on the server can say.
 
 ## Two races for ten minutes
 
@@ -20,13 +20,28 @@ Game, HTTPS proxy and both players shared the two threads of one core, in the co
 
 Each of the two players got 60,000 states. In the middle there are 10 ms between two of them, and 99 % come within 12 ms, in the last row 13.5.
 
-**The last row is a computer that is too slow.** All four were slowed until a tick of a single race took 1.1 to 1.4 ms; on the server it took 1.3. With two races, the fourth one needed 2.4 ms for a tick, and then there is no reserve left. The limit lies between 1.9 and 2.4 ms.
+**The last row is a computer that is too slow.** All four were slowed until a tick of a single race took 1.1 to 1.4 ms; on the server it took 1.3. With two races, the fourth one needed 2.4 ms for a tick, and then there is no reserve left.
+
+## The whole measurement, rehearsed
+
+What is meant for the server, as it would run there: the checks, then three races of ten minutes, on three computers. Only the question whether somebody plays was left out, because there was no game to ask. Nothing was missing in any of the nine races and three rounds of checks, so all of them count. This is with the stricter rules [further down](#when-a-measurement-counts).
+
+| Computer | Work for a tick, one race | with two races | Ticks late: 99 % within | latest | States more than 15 ms late | Pauses | Verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1.0 ms | 1.6 to 2.0 ms | 1.5 ms | 6.5 ms | 0.002 % | 0 | within all limits |
+| 2 | 1.1 ms | 2.5 ms | **2.6 ms** | **98 ms** | **0.65 %** | **1, and 2 while saving** | over the limits |
+| 3 | 2.5 ms | 2.6 to 2.9 ms | 1.9 ms | **48 ms** | **0.11 %** | 0 | over the limits |
+| *allowed* | | | *2 ms* | *10 ms* | *0.1 %* | *0* | |
+
+The third one was slower than intended. The second one is the warning: with one race it was as fast as the server. It is a very fast computer of which 79 % was taken away, in small slices. The server is not slowed like that, so this does not say that it will fail there, but it does say that the speed of one race promises nothing.
+
+Together with the comparison below, 25 races with ghosts were driven on 13 computers. All 12 races in which a tick took up to 2.0 ms were within the limits, and all 13 with 2.4 ms or more were not.
 
 ## What the other player does
 
-Longest gap in a race while the other player did this, in ms. 10 is a race that nothing disturbs, and 30 was allowed.
+On the four computers of the first table: the longest gap in a race while the other player did this, in ms. 10 is a race that nothing disturbs, and 30 was allowed. In the rehearsal, the longest of all was 13, 29 and 19 ms on the three computers.
 
-| | The three computers above | The one that is too slow |
+| | Three that are fast enough | The one that is too slow |
 | --- | --- | --- |
 | loads a race and begins | 12 to 15 | 21 |
 | a third window asks for a place | 11 to 13 | 19 |
@@ -45,7 +60,7 @@ Longest gap in a race while the other player did this, in ms. 10 is a race that 
 
 ## From a cold start
 
-| | The three computers above | The one that is too slow |
+| | Three that are fast enough | The one that is too slow |
 | --- | --- | --- |
 | First race of all, on a track without course and ghost | 15 to 22 s | 22 s |
 | The second player's race, just as new, while nobody drives | 9 to 13 s | 13 s |
@@ -76,13 +91,13 @@ On the computer that was too slow, 36 of the 40 worst moments fell into the maki
 - **On a computer with a reserve that does not matter.** At the speed of the server, all limits were held with ghosts as well.
 - **On one without a reserve it makes things much worse,** 4 to 9 times as many ticks more than 10 ms late. But ghosts are not the only cause: these three miss the limits without them, too.
 
-So nothing was changed. If the server turns out to have too little reserve, the first thing to try is to make no ghosts while two races are being driven. Whoever orders a new one would then wait longer.
+So nothing was changed. If the server turns out to have too little reserve, the first thing to try is to make no ghosts while two races are being driven. Whoever orders a new one would then wait longer. It would help, but it may not be enough: on the two computers of the rehearsal that were just too slow, 0.6 to 5.4 of 1,000 ticks were more than 10 ms late while a ghost was made, and 0 to 0.8 at other times. But also then, single ticks came up to 24 ms late.
 
 ## Which laps keep their recording
 
 Every lap stays in the history. A lap that counts keeps its recording for good. Of those that do not count, only the newest 30 keep theirs (`KEEP_FAILED` in `backend/records/store.py`), so that crashes do not fill the disk. That is meant to be so and has not changed.
 
-The measurement saves more than 30 laps that do not count and at least five that do, while backups are being made. Then it looks at the game and at every backup on its own:
+The measurement saves more than 30 laps that do not count and at least five that do, while backups are being made. In the rehearsal these were 40 and 26 or 27, with 47 to 64 backups, and everything was as it should be on all three computers. Then it looks at the game and at every backup on its own:
 
 - Every lap that a player was told is saved is there, once. A backup has all of those from before it was asked for.
 - Every lap that counts has its recording. Of the others, exactly the newest 30 have one, and nothing is left of the older ones.
