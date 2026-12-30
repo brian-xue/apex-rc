@@ -1,5 +1,4 @@
-# Only on this branch, and removed before it is merged: what do the ghosts cost a race? The same two races with and without them, in turn, on the same computer.
-# Half of the computers get the speed of the VM, the others are deliberately too slow.
+# Only on this branch, and removed before it is merged: the whole measurement as it is meant for the VM, on three computers of about its speed.
 # Game, proxy and players share the two threads of one core, as an e2-standard-2 has them, and a second program takes time away until a tick takes as long as there.
 name: Sessions benchmark
 
@@ -12,19 +11,19 @@ permissions:
   contents: read
 
 concurrency:
-  group: sessions-bench
+  group: sessions-rehearsal
   cancel-in-progress: false
 
 jobs:
   rehearsal:
-    name: With and without ghosts, ${{ matrix.tick }} ms, ${{ matrix.round }}
+    name: The whole measurement, ${{ matrix.round }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
         round: [1, 2, 3]
-        tick: [1.3, 1.9]
+        tick: [1.3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,13 +58,12 @@ jobs:
           done
           { echo "threads $core, a tick took $free ms, slowed by $share it takes $took ms"; lscpu | grep 'Model name'; } | tee "$RUNNER_TEMP/root/measured/computer.txt"
           git config uploadpack.allowFilter true
-          sed -i '/^  measure checks --checks/d' deploy/gcp/measure.sh # not needed for this
-          APEX_CONTROL=1 APEX_ROOT="$RUNNER_TEMP/root" APEX_REPOSITORY="file://$GITHUB_WORKSPACE" APEX_CPUS="$core" deploy/gcp/measure.sh "$(git rev-parse HEAD)" 2 8 || true # what is over the limits is what this is about
+          APEX_ALONE=1 APEX_ROOT="$RUNNER_TEMP/root" APEX_REPOSITORY="file://$GITHUB_WORKSPACE" APEX_CPUS="$core" deploy/gcp/measure.sh "$(git rev-parse HEAD)" 3 10 || echo "It ended with $?"
       - if: always()
         run: rm -rf "$RUNNER_TEMP/root/measured/source"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ghosts-${{ matrix.tick }}-${{ matrix.round }}
+          name: whole-${{ matrix.round }}
           path: ${{ runner.temp }}/root/measured
           retention-days: 14
