@@ -4,7 +4,7 @@
     uv run python -m tools.measure_remote http://127.0.0.1:8017                               # the same for a local game, to compare
 
 The page draws 15 ms behind the best delivery, so a state that comes later than that is missing when its picture is drawn (``late states``). After 150 ms
-without an input the game pauses. What the player sees is measured in Chrome: web/e2e/drive.mjs and web/e2e/jitter.mjs.
+without an input a local game pauses, a deployed one after 400 ms (``car-game serve --patience``). What the player sees is measured in Chrome: web/e2e/drive.mjs and web/e2e/jitter.mjs.
 """
 
 from __future__ import annotations

@@ -35,7 +35,7 @@ Builds the current commit on the VM and starts it. Run it again for every update
 | --- | --- |
 | `apex.sh status` | address, end date, health, memory, disk |
 | `apex.sh export` | all laps in one file, see [below](#before-the-end) |
-| `apex.sh stop`, `apex.sh start` | the VM costs nothing while it is stopped, disk and address do. The address stays the same |
+| `apex.sh stop`, `apex.sh start` | the VM costs nothing while it is stopped, disk and address cost [the same as before](#what-still-costs-money-then). The address stays the same |
 | `apex.sh ssh "sudo docker logs --tail 100 apex-rc-game-1"` | what the game says |
 | `apex.sh cleanup` | deletes everything that costs money, after you have typed the project's name |
 
@@ -99,30 +99,47 @@ Prices for us-east4 from Google's price list (Cloud Billing API), read on 29 Dec
 | --- | --- | --- | --- |
 | e2-standard-2: 2 processors, 8 GB | $0.0755 an hour | $56.15 | $118.03 |
 | Disk, 30 GB balanced | $0.11 per GB and month | $3.30 | $7.07 |
-| Public IPv4 address | $0.005 an hour | $3.72 | $7.82 |
+| Public IPv4 address, VM running or stopped | $0.005 an hour | $3.72 | $7.82 |
 | **Running all the time** | | **$63.17** | **$132.92** |
 | Traffic to the player, $0.12 per GiB | 0.17 GiB, $0.02, for an hour of driving | $1.21 for 60 hours | |
 | Logs | far below the 50 GiB a month that are free | $0 | $0 |
 
-So about **$65 a month**. Even with somebody driving day and night, traffic would add $15. Stopping the VM while nobody plays saves $0.08 an hour, less $0.006 for the address, which costs more while it is unused.
+So about **$65 a month**. Even with somebody driving day and night, traffic would add $15. Stopping the VM while nobody plays saves its $0.0755 an hour, and nothing else.
 
-The budget `apex-rc` is $80 a month for this project alone. It counts before credits, so its mails at 50, 80 and 95 % come although the trial credit pays. A budget only sends mails; it stops nothing. What ends the costs is the end date.
+### Alerts are not a limit
+
+The budget `apex-rc` is $80 a month for this project alone. It counts before credits, so its mails at 50, 80 and 95 % come although the trial credit pays. It only sends mails, and [Google says so](https://docs.cloud.google.com/billing/docs/how-to/budgets): nothing is stopped at 100 %, and as costs are reported late, a mail can come late, too. Google's [spend caps](https://docs.cloud.google.com/billing/docs/how-to/budgets-spend-caps), which do stop a service, do not exist for Compute Engine (as of 29 December 2026).
+
+What limits the costs:
+
+- the end date of the VM, for the largest part of them;
+- `apex.sh cleanup`, for all of them;
+- the free trial: as long as the billing account has not been upgraded, Google charges the credit and nothing else, and closes the account when the credit or the time runs out. After an upgrade, whatever the credit does not cover is charged to you.
 
 ## The end
 
 The VM has a fixed end: Compute Engine stops it at **2027-03-05 04:55 UTC, March 4, 11:55 pm in New York**. No program has to run for that. `apex.sh status` shows the time as Compute Engine has set it (`terminationTimestamp`). Starting the VM by hand after that time fails until the time is changed.
 
-A stopped VM costs nothing, but its disk ($3.30 a month) and its reserved address ($0.011 an hour, $8 a month, more than while it runs) do. Only `cleanup` ends that.
+### What still costs money then
+
+| After the automatic stop | Price | A month of 31 days |
+| --- | --- | --- |
+| VM, traffic, logs | | $0 |
+| Disk, 30 GB balanced | $0.11 per GB and month | $3.30 |
+| Public IPv4 address, still with the stopped VM | $0.005 an hour | $3.72 |
+| **Until `cleanup`** | $0.23 a day | **$7.02** |
+
+Google counts a reserved address as in use while it belongs to a VM, [running or stopped](https://cloud.google.com/vpc/network-pricing), so stopping does not change its price. The higher price for unused addresses, $0.011 an hour in us-east4 or $8.18 a month, would only apply if the VM were deleted and the address kept. `cleanup` deletes both, and the disk.
 
 ### Before the end
 
-A free trial account is closed when the trial ends, and Google then deletes the disk after 30 days. So get the laps while the VM runs, a few days before:
+When the trial ends, Google closes the billing account, stops everything and marks the data for deletion. Without an upgrade within 30 days, [it is gone for good](https://docs.cloud.google.com/free/docs/free-cloud-features#free-trial-ends). So get the laps while the VM runs, a few days before:
 
 ```bash
 deploy/gcp/apex.sh export
 ```
 
-This writes `~/.config/apex-rc/exports/apex-rc-<time>.tar.gz` with the database, all replays, ghosts and courses. To play on with them on your own computer, unpack it into an empty folder:
+This writes `~/.config/apex-rc/exports/apex-rc-<time>.tar.gz` with the database, all replays, ghosts and courses, also while somebody plays: every lap that has a recording in the database has it in the file. If that cannot be had, it says so and writes no export. To play on with them on your own computer, unpack it into an empty folder:
 
 ```bash
 mkdir ~/apex-laps && tar -xzf <file> -C ~/apex-laps && CAR_GAME_HOME=~/apex-laps uv run car-game play
