@@ -22,8 +22,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [proposed, proposed-ghosts, proposed-burn, check]
-        round: [1, 2, 3]
+        what: [windows]
+        round: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,6 +48,15 @@ jobs:
           clients=$(seq 0 3 | grep -vxE "${server/,/|}" | paste -sd,)
           echo "server $server, people $clients" | tee results/topology.txt
           if [ "$WHAT" = check ]; then uv run --no-sync python -m prototypes.sessions.check | tee results/check.txt; exit "${PIPESTATUS[0]}"; fi
+          if [ "$WHAT" = windows ]; then # two real Chrome windows, on a screen that nobody looks at
+            sudo apt-get install -yq --no-install-recommends openbox xvfb >/dev/null
+            (cd web && npm ci --silent && npm run build | tail -1)
+            export DISPLAY=:7 CHROME=google-chrome CAR_GAME_HOME=$PWD/home APEX_PLACES=2 APEX_SAVE=aside
+            Xvfb :7 -screen 0 1500x1000x24 >/dev/null 2>&1 & sleep 2; openbox & sleep 1
+            uv run --no-sync python -m prototypes.sessions.server --port 8027 > results/server.txt 2>&1 &
+            until curl -sf http://127.0.0.1:8027/v1/ready >/dev/null; do sleep 1; done
+            timeout 300 node prototypes/sessions/windows.mjs http://127.0.0.1:8027 | tee results/windows.txt; exit "${PIPESTATUS[0]}"
+          fi
           printf '{\n admin off\n}\nhttps://localhost:8443 {\n tls internal\n encode zstd gzip\n reverse_proxy 127.0.0.1:8027\n}\n' > Caddyfile
           docker run -d --name proxy --network host --cpuset-cpus "$server" -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11.9-alpine
           run() { name=$1; shift; timeout 240 uv run --no-sync python -m prototypes.sessions.bench --server-cpus "$server" --client-cpus "$clients" --proxy 8443 --out "results/$name.json" "$@" || echo "$name failed" | tee -a results/failed.txt; }
