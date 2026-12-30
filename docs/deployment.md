@@ -60,6 +60,54 @@ The game listens on port 8017 inside a network that only Caddy shares and that h
 - Logs are kept to 50 MB per container and 200 MB for the system.
 - A connection that is lost ends the race, as on your own computer. After 8 seconds at most the server takes a new one.
 
+## How it plays
+
+Measured on 29 December 2026 from a Mac (M4, Chrome) in the eastern US, 5 GHz Wi-Fi, against the same game on that Mac alone. The Wi-Fi had good and bad minutes, so there are two columns for the VM. Each number is the median / the value that 95 % stay below, or 99 % where it says so.
+
+| | On the Mac alone | VM, good minutes | VM, bad minutes |
+| --- | --- | --- | --- |
+| Key to picture (150 taps) | 42 / 50 ms | 62 / 71 ms | 63 / 131 ms |
+| Retry to countdown (60 retries) | [95 % within 30 ms](../README.md) | 44 / 50 ms | |
+| Round trip | 0.4 / 0.7 ms | 18 / 22 ms | 19 / 106 ms |
+| States that come more than 15 ms late | 0 % | 0.7 % | 5 to 22 % |
+| Longest silence in a race | 34 ms | 78 ms | 245 ms |
+| States lost on the way | 1 of 3,893 | 0 of 5,004 | 0 of 5,094 |
+| Pictures more than 5 ms off their time | 0 of 4,539 | 3 of 1,673 | 956 of 4,526 |
+| Time error of the picture, 95 / 99 % | 0.17 / 0.19 ms | 0.16 / 0.19 ms | 17 / 78 ms |
+| Work for one tick of 10 ms, median / 99 % | 0.6 / 1.4 ms | 1.3 / 2.3 ms | 1.3 / 2.7 ms |
+| Tick later than planned, median / 99 % | 2.1 / 3.0 ms | 0.7 / 1.3 ms | 0.7 / 1.4 ms |
+
+- **The VM keeps the pace.** A race takes 16 % of its two processors and 0.4 to 0.7 GB for the game, 1.1 to 1.5 GB in all. It sends 50 KB/s and receives 30 KB/s. A new ghost takes 5 to 11 s, on the Mac 1.5 s; after that it comes from the disk.
+- **The road costs 20 ms.** That is the round trip. In good minutes the picture is as even as at home.
+- **In bad minutes the picture stops for up to 0.1 s, several times a minute, sometimes longer.** That was the Wi-Fi between the Mac and its router: of 500 pings to the router and to the internet at the same time, 30 to the internet took more than 40 ms, and with 28 of these the router was slow, too. A cable avoids it. The page could also draw later to hide such gaps, but it would have to wait 100 ms, and every key would feel that late.
+- **A silence does not end the race.** The game on one computer pauses after 150 ms without input. That paused two of the first races over the internet, so `car-game serve` waits 400 ms (`--patience`). Until then the car does what it was told last.
+- **The car is the same.** Six laps driven on the VM, computed again on the Mac from their commands, stay within 0.07 mm.
+
+Measure it yourself, with the game free (`SESSION` is a file with the output of `apex.sh session`):
+
+```bash
+uv run python -m tools.measure_remote <address> --session session.txt     # round trip, late states, ticks, traffic
+SESSION=session.txt node web/e2e/drive.mjs latency 150 <address>          # key to picture
+SESSION=session.txt node web/e2e/jitter.mjs out.json --v 20 --url <address> && uv run python -m tools.jitter out.json
+```
+
+## What it costs
+
+Prices for us-east4 from Google's price list (Cloud Billing API), read on 29 December 2026. The VM is a standard one on demand, without any discount.
+
+| | Price | A month of 31 days | Until 5 March 2027 (65 days) |
+| --- | --- | --- | --- |
+| e2-standard-2: 2 processors, 8 GB | $0.0755 an hour | $56.15 | $118.03 |
+| Disk, 30 GB balanced | $0.11 per GB and month | $3.30 | $7.07 |
+| Public IPv4 address | $0.005 an hour | $3.72 | $7.82 |
+| **Running all the time** | | **$63.17** | **$132.92** |
+| Traffic to the player, $0.12 per GiB | 0.17 GiB, $0.02, for an hour of driving | $1.21 for 60 hours | |
+| Logs | far below the 50 GiB a month that are free | $0 | $0 |
+
+So about **$65 a month**. Even with somebody driving day and night, traffic would add $15. Stopping the VM while nobody plays saves $0.08 an hour, less $0.006 for the address, which costs more while it is unused.
+
+The budget `apex-rc` is $80 a month for this project alone. It counts before credits, so its mails at 50, 80 and 95 % come although the trial credit pays. A budget only sends mails; it stops nothing. What ends the costs is the end date.
+
 ## The end
 
 The VM has a fixed end: Compute Engine stops it at **2027-03-05 04:55 UTC, March 4, 11:55 pm in New York**. No program has to run for that. `apex.sh status` shows the time as Compute Engine has set it (`terminationTimestamp`). Starting the VM by hand after that time fails until the time is changed.
