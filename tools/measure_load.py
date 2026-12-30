@@ -67,11 +67,13 @@ def simulation(*args):
     try:
         worker.main(*args)
     finally:
-        where.write_text(json.dumps([dict(late=r.late.into, work=r.work.into) for r in kept]))
+        if kept:  # a place that nobody has used says nothing
+            where.with_name(f"{where.stem}-{os.getpid()}.json").write_text(json.dumps([dict(late=r.late.into, work=r.work.into) for r in kept]))
 
 
 def inside(port: int):
-    """The service with two additions: ``POST /v1/measure/save`` saves a lap as if one had just ended, and with APEX_LOOK it writes down what it does when it stands still."""
+    """The service with additions: ``/v1/measure/save`` saves a lap as if one had just ended, ``/v1/measure/build`` has the builder make a course and a ghost for nobody,
+    ``/v1/measure/processes`` names the processes, and with APEX_LOOK it writes down what it does when it stands still."""
     import uvicorn
 
     from backend.paths import data_dir
@@ -97,9 +99,19 @@ def inside(port: int):
         await asyncio.gather(*getattr(app.state.game, "saving", ()))
         return dict(saved=name)
 
+    @app.post("/v1/measure/build")
+    async def build(order: dict):
+        g = app.state.game
+        return dict(course=str(await g.builder.ask("build", dict(order, attempt="nobody"), g.shelf)))
+
+    @app.get("/v1/measure/processes")
+    async def processes():
+        g = app.state.game
+        return dict(places=[p.link and p.link.process.pid for p in g.places], up=[p.up for p in g.places], builder=g.builder.link and g.builder.link.process.pid)
+
     if where := os.environ.get("APEX_LOOK"):
         watched(app, pathlib.Path(where))
-    app.router.routes.insert(0, app.router.routes.pop(next(i for i, r in enumerate(app.router.routes) if getattr(r, "path", "") == "/v1/measure/save")))  # before the files of the page
+    app.router.routes.sort(key=lambda r: not getattr(r, "path", "").startswith("/v1/measure/"))  # before the files of the page
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning", ws_per_message_deflate=False)
 
 
@@ -120,12 +132,13 @@ def watched(app, where: pathlib.Path, more_than_s=0.012):
                 seen.append((last[0], now, {k: " < ".join(f"{pathlib.Path(z.filename).stem}.{z.name}:{z.lineno}" for z in reversed(traceback.extract_stack(f)[-5:])) for k, f in sys._current_frames().items() if k != me}))
 
     async def alive():
+        used = time.process_time()
         while True:
             await asyncio.sleep(0.005)
-            now = perf_counter()
+            now, cpu = perf_counter(), time.process_time()
             if now - last[0] > more_than_s:
-                stalls.append((last[0], now - last[0]))
-            last[0] = now
+                stalls.append((last[0], now - last[0], cpu - used))  # little processor time: the computer did not let the process run
+            last[0], used = now, cpu
 
     @contextlib.asynccontextmanager
     async def life(a):
@@ -228,9 +241,10 @@ def many_laps(home: pathlib.Path):
 
 # ---------------------------------------------------------------- one operation against a service of its own
 @contextlib.contextmanager
-def served(home, a, ticks: pathlib.Path, look: pathlib.Path | None = None):
+def served(home, a, ticks: pathlib.Path, look: pathlib.Path | None = None, port: int = 0):
     with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", port))
         port = s.getsockname()[1]
     env = dict(os.environ, CAR_GAME_HOME=str(home), CAR_GAME_STALE_INPUT_MS="400", APEX_TICKS=str(ticks), **(dict(APEX_LOOK=str(look)) if look else {}))
     pin = ["taskset", "-c", a.server_cpus] if LINUX and a.server_cpus else []
@@ -333,9 +347,9 @@ def felt(z, calls) -> dict:
 
 def first_ticks(f: pathlib.Path) -> dict:
     """The first ten after GO of the first race in this process, and all that were driven."""
-    if not f.is_file():
+    if not (all_ := sorted(f.parent.glob(f"{f.stem}-*.json"))):
         return {}
-    r = json.loads(f.read_text())
+    r = json.loads(all_[0].read_text())
     if not r or not r[0]["late"]:
         return {}
     late, work = r[0]["late"], [w for z in r for w in z["work"] if w[1] >= 0]
@@ -347,13 +361,13 @@ def first_ticks(f: pathlib.Path) -> dict:
 def seen(z, calls) -> dict:
     """Of the stalls that belong to the operation: how long, how much of it was the garbage collector, and what the threads were doing."""
     out = []
-    for t, took in z["stalls"]:
+    for t, took, cpu in z["stalls"]:
         k = next((k for k, (t0, t1) in enumerate(calls) if t0 - 0.02 <= t + took and t <= t1 + AROUND_S), None)
         if k is None:
             continue
         gc_ms = sum(d for s, d, _ in z["collected"] if t - 0.001 <= s <= t + took) * 1e3
         what = collections.Counter(("loop: " if int(i) == z["main"] else "thread: ") + stack for s, _, all_ in z["seen"] if s == t for i, stack in all_.items() if not stack.startswith(("threading.wait", "thread._worker", "connection._recv", "connection.recv", "runners.run")))
-        out.append(dict(call=k, ms=round(took * 1e3, 1), collector_ms=round(gc_ms, 1), stacks=[(n, w) for w, n in what.most_common(3)]))
+        out.append(dict(call=k, ms=round(took * 1e3, 1), processor_ms=round(cpu * 1e3, 1), collector_ms=round(gc_ms, 1), stacks=[(n, w) for w, n in what.most_common(3)]))
     return dict(stalls=out, collector=[dict(ms=round(d * 1e3, 1), generation=g) for _, d, g in z["collected"]][:40])
 
 
