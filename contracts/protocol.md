@@ -32,6 +32,8 @@ When all places are taken, everybody else, also a request without the header, ge
 
 An order gets 503 with a sentence for the player when an update is about to be installed, or when the simulation has died too often and is left alone for a while.
 
+While an update has closed the game, a race goes on as long as its place is held by the rules above. Once that time is over, nothing brings it back: asking for it again does not hold the place any more, a new connection is refused with 4408, and so is `start`, `resume`, `restart` or `suspend` on an old one. The reason is the sentence for the player.
+
 ## WebSocket `/v1/live`
 
 One connection for each race. A second one is closed with code 4409. `/v1/live?attempt={id}` connects only to this race, and is closed with code 4410 when there has been another one since. Without `attempt`, it gets the first place that has no connection, which is only good for tools that are alone.

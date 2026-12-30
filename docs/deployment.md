@@ -31,7 +31,7 @@ Makes a random password in `~/.config/apex-rc/password` and gives its hash to th
 deploy/gcp/apex.sh deploy
 ```
 
-Builds the current commit on the VM and starts it. Run it again for every update; laps stay. While somebody plays it does nothing, unless you add `--now`, which ends their race. The game is at `https://<address with dashes>.sslip.io`, a free name that leads to the address in it. For a domain of your own, point it at the address and set `APEX_HOST`.
+Builds the current commit on the VM and starts it. Run it again for every update; laps stay. It only goes on when the game says that nobody plays. If somebody does, or if the game gives no clear answer, nothing changes. With `--now` it does not ask, and a race ends. The very first time there is no game to ask. The game is at `https://<address with dashes>.sslip.io`, a free name that leads to the address in it. For a domain of your own, point it at the address and set `APEX_HOST`.
 
 | Later | |
 | --- | --- |
@@ -51,7 +51,8 @@ deploy/gcp/apex.sh auto on      # auto off ends it
 From then on, whatever is merged into `main` is played a few minutes after its CI run has passed. Every five minutes the VM asks GitHub for the newest commit on `main` with a passed run, builds it, and starts it once nobody plays. GitHub gets no key to Google Cloud, and nothing new is open to the outside.
 
 - **A race that is being driven is never interrupted.** The update is built and started only while nobody has a race open or is loading one. If somebody begins while the VM builds, the build stops, and the next try goes on from what is done. Somebody in the menu notices nothing but a few seconds without an answer.
-- **A forgotten race does not hold it up.** One that has stood still for 10 minutes, paused or at its result, counts as left.
+- **Silence is not a yes.** Only when the game itself answers that nobody plays, something happens. When it is too slow, answers something else or not at all, the update waits and asks again five minutes later. So a game that is broken is not repaired by the next version on its own: that takes `apex.sh deploy --now` or `apex.sh back --now`.
+- **A forgotten race does not hold it up.** One that has stood still for 10 minutes, paused or at its result, counts as left. Until an update has closed the game, whoever comes back can still go on with it. After that they read that a new version is coming, because the update relies on nobody playing.
 - **It does not wait forever.** After 30 minutes nobody can begin a new race until the update is in. Whoever has one open can finish it, and retry. The page says why. An update that cannot be built, or a script that ends too early, locks nobody out for more than 15 minutes.
 - If the new version does not come up, the one before comes back. Every version gets one turn: one that failed is not tried again, and neither is one that you have replaced with `apex.sh deploy`, until something newer passes.
 - What it did: `apex.sh ssh "sudo journalctl -u apex-rc-update"`.
@@ -59,7 +60,7 @@ From then on, whatever is merged into `main` is played a few minutes after its C
 ### The way back
 
 ```bash
-deploy/gcp/apex.sh back         # --now also ends a race
+deploy/gcp/apex.sh back         # --now does not ask whether somebody plays, and ends their race
 ```
 
 Starts the version that ran before this one. Its image is still on the VM, so nothing is built, and it takes as long as a restart. Doing it twice brings the newer one back. The automatic update leaves what you have replaced alone, but the next version of `main` that passes CI comes as usual. To prevent that, use `apex.sh auto off` as well.
