@@ -126,4 +126,27 @@ echo "the build was gone after $SECONDS s"
 runs "$newest"
 ends
 
+say "A measurement that takes too long is ended, leaves nothing behind, and an update can go on"
+gone() { # <what it said>
+  cat "$LOG"
+  grep -q "$1" "$LOG"
+  [ -z "$(docker ps -aq --filter name=apex-measure)$(docker volume ls -q --filter name=apex-measure)$(docker images -q apex-measure)" ]
+  flock -n "$APEX_ROOT/.updating" true
+  runs "$newest"
+}
+code=0
+APEX_BUILD_S=15 deploy/gcp/measure.sh "$slow" 1 1 >"$LOG" 2>&1 || code=$?
+[ $code = 2 ]
+gone "Took more than 15 s: the build"
+for _ in $(seq 20); do pgrep -f '^sleep 987' >/dev/null || break; sleep 0.5; done
+if pgrep -f '^sleep 987'; then exit 1; fi
+code=0
+APEX_CHECKS_S=20 deploy/gcp/measure.sh "$newest" 1 1 >"$LOG" 2>&1 || code=$?
+[ $code = 2 ]
+gone "Took more than 20 s: checks"
+code=0
+APEX_ALL_S=1 deploy/gcp/measure.sh "$newest" 1 1 >"$LOG" 2>&1 || code=$?
+[ $code = 2 ]
+gone "The whole measurement took more than 1 s"
+
 say "Everything as it should be"

@@ -1,6 +1,7 @@
 """The scripts on the server go on only when the game itself says that nobody plays. With a Docker that only writes down what it is told, and answers over real HTTP."""
 
 import contextlib
+import fcntl
 import http.server
 import json
 import os
@@ -26,6 +27,10 @@ UNCLEAR = {  # what the game says -> no reason to believe that nobody plays
     "null": (200, '{"ready": true, "playing": null}'),
     "a text": (200, '{"ready": true, "playing": "false"}'),
     "a number": (200, '{"ready": true, "playing": 0}'),
+    "a broken word": (200, '{"ready": true, "playing": fal se}'),
+    "more after it": (200, NOBODY + NOBODY),
+    "somewhere inside": (200, json.dumps(dict(detail=NOBODY))),
+    "nothing": (200, ""),
 }
 
 DOCKER = r'''
@@ -35,7 +40,9 @@ log = lambda text: (where / "log").open("a").write(text + "\n")
 gone, stopped, down = ((where / n).exists() for n in ("no-container", "stopped", "docker-is-down"))
 if down:
     sys.exit(1)
-if a[0] == "ps":
+if a[0] == "ps" and "-aq" in a:
+    print(os.environ.get("FAKE_LEFT", ""))
+elif a[0] == "ps":
     print("" if gone else "apex-rc-game-1")
 elif a[0] == "exec" and a[1] == "apex-rc-game-1":
     if gone or stopped:
@@ -43,6 +50,10 @@ elif a[0] == "exec" and a[1] == "apex-rc-game-1":
     os.execvp(sys.executable, [sys.executable, "-c", a[4].replace("8017", port).replace("timeout=4", "timeout=0.4")])
 elif a[0] == "exec":
     log("measures " + a[a.index("--out") + 1])
+    if os.environ.get("FAKE_STUBBORN"):
+        import signal
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    (where / "pid").write_text(str(os.getpid()))
     time.sleep(float(os.environ.get("FAKE_MEASURES", 0.2)))
     sys.exit(int(os.environ.get("FAKE_SAYS", 0)) if "--checks" not in a else 0)
 elif a[0] == "inspect":
@@ -59,6 +70,7 @@ elif a[:2] == ["compose", "-f"] and a[3] == "up":
     log("up")
 elif a[0] == "run":
     log("run")
+    time.sleep(float(os.environ.get("FAKE_STARTS", 0)))
 elif a[:2] == ["rm", "-f"]:
     log("rm " + " ".join(a[2:]))
 '''
@@ -70,9 +82,23 @@ if any("runs.json" in z for z in a):
 else:
     os.execv(os.environ["FAKE_CURL"], ["curl", *("0.4" if z == "4" else z.replace(":8017", ":" + os.environ["FAKE_PORT"]) for z in a)])
 '''
+FLOCK = r'''
+import fcntl, os, sys, time
+a = sys.argv[1:]
+if a[0] == "-u":
+    sys.exit(fcntl.flock(int(a[1]), fcntl.LOCK_UN))
+end = time.monotonic() + (float(a[1]) if a[0] == "-w" else 1e9)
+while True:
+    try:
+        sys.exit(fcntl.flock(int(a[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB))
+    except BlockingIOError:
+        if time.monotonic() > end:
+            sys.exit(1)
+        time.sleep(0.05)
+'''
 OTHERS = dict(  # macOS does not have them, and nobody wants to wait
     setsid="import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])",
-    flock="",
+    flock=FLOCK,
     sleep="import sys, time; time.sleep(float(sys.argv[1]) / 10)",
     timeout="import subprocess, sys\ntry: sys.exit(subprocess.run(sys.argv[2:], timeout=float(sys.argv[1])).returncode)\nexcept subprocess.TimeoutExpired: sys.exit(124)",
 )
@@ -270,6 +296,116 @@ def test_a_measurement_ends_when_that_is_no_longer_clear(server, then, during):
     r = s("measure.sh", s.new, "2", "1", **{"FAKE_TAKES" if during == "build" else "FAKE_MEASURES": "25"})
     assert r.returncode == 2 and "The measurement was ended" in r.stderr, r
     assert "race" not in s.log and s.log.endswith("rm apex-measure-proxy apex-measure\n") and time.monotonic() - t < 20
+
+
+def free(s):
+    """Can an update begin?"""
+    with (s.root / ".updating").open("a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+    return True
+
+
+def lives(s):
+    try:
+        os.kill(int((s.fake / "pid").read_text()), 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+CLEANED = "rm apex-measure-proxy apex-measure\n"
+
+
+@pytest.mark.parametrize("limit, slow, text", [
+    ("APEX_BUILD_S", "FAKE_TAKES", "Took more than 1 s: the build"),
+    ("APEX_STEP_S", "FAKE_STARTS", ""),
+    ("APEX_CHECKS_S", "FAKE_MEASURES", "Took more than 1 s: checks"),
+    ("APEX_ALL_S", "FAKE_MEASURES", "The whole measurement took more than 1 s, and was ended during: "),
+])
+def test_what_takes_too_long_is_ended(server, limit, slow, text):
+    """And nothing is left of it: no container, no process, and no lock that an update would wait for."""
+    s = server((200, NOBODY))
+    t = time.monotonic()
+    r = s("measure.sh", s.new, **{limit: "1", slow: "30"})
+    assert r.returncode not in (0, 1) and text in r.stderr and "within its limits" not in r.stdout, r
+    assert s.log.endswith(CLEANED) and "race" not in s.log and time.monotonic() - t < 20
+    assert free(s) and not ((s.fake / "pid").exists() and lives(s))
+
+
+def test_a_round_that_takes_too_long(server):
+    s = server(lambda log: (200, NOBODY))
+    r = s("measure.sh", s.new, "3", "1", APEX_RACE_MORE_S="-59", FAKE_MEASURES="3")
+    assert r.returncode == 2 and "Took more than 1 s: race-1" in r.stderr and "race-2" not in s.log and s.log.endswith(CLEANED) and free(s), r
+
+
+def test_what_does_not_want_to_end_is_ended_too(server):
+    s = server((200, NOBODY))
+    r = s("measure.sh", s.new, APEX_CHECKS_S="1", FAKE_MEASURES="50", FAKE_STUBBORN="1")
+    assert r.returncode == 2 and "Took more than 1 s: checks" in r.stderr and free(s) and not lives(s), r
+
+
+def test_a_container_that_stays_is_said(server):
+    s = server((200, NOBODY))
+    assert "CAREFUL" not in s("measure.sh", s.new).stderr
+    r = s("measure.sh", s.new, FAKE_LEFT="0123456789ab")
+    assert r.returncode == 0 and "CAREFUL" in r.stderr and free(s), r
+
+
+def test_a_measurement_does_not_wait_for_ever_for_an_update(server):
+    s = server((200, NOBODY))
+    with (s.root / ".updating").open("a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        assert not free(s)
+        r = s("measure.sh", s.new, APEX_LOCK_S="1")
+    assert r.returncode == 2 and "still going on" in r.stderr and s.log == "", r
+
+
+@pytest.mark.parametrize("why", ["origin", "commit"])
+def test_a_version_that_cannot_be_fetched(server, why):
+    s = server((200, NOBODY))
+    r = s("measure.sh", s.new if why == "origin" else "0" * 40, **(dict(APEX_REPOSITORY="file:///nowhere") if why == "origin" else {}))
+    assert r.returncode == 2 and "did not work" in r.stderr and "build" not in s.log and s.log.endswith(CLEANED) and free(s), r
+
+
+TOOLS = next(z for z in (REPO / "deploy/gcp/measure.sh").read_text().splitlines() if z.startswith("TOOLS=")).split('"')[1].split()
+
+
+def only(s, tmp, tools):
+    """The computer has these commands, and no others."""
+    d = tmp / "only"
+    d.mkdir()
+    for name in tools:
+        (d / name).symlink_to(shutil.which(name, path=s.env["PATH"]))
+    return dict(PATH=str(d))
+
+
+def run(s, *a, **env):
+    return subprocess.run([shutil.which("bash"), str(REPO / "deploy/gcp/measure.sh"), *a], env=dict(s.env, **env), capture_output=True, text=True, timeout=60)
+
+
+@pytest.mark.parametrize("missing", TOOLS)
+def test_a_computer_without_one_of_the_tools(server, tmp_path, missing):
+    s = server((200, NOBODY))
+    r = run(s, s.new, **only(s, tmp_path, [t for t in TOOLS if t != missing]))
+    assert r.returncode == 2 and f"This computer has no {missing}, so nothing was done." in r.stderr, r
+    assert s.log == "" and not (s.root / "measured").exists() and not (s.root / ".updating").exists()
+
+
+def test_these_tools_are_enough(server, tmp_path):
+    assert "jq" not in TOOLS
+    s = server((200, NOBODY))
+    r = run(s, s.new, **only(s, tmp_path, [*TOOLS, "basename", "sed", "uname"]))  # git submodule is a script, too: these are what it needs
+    assert r.returncode == 0 and "complete and within its limits" in r.stdout and "not found" not in r.stderr, r
+
+
+@pytest.mark.parametrize("a", [(), ("main",), ("NEW", "0"), ("NEW", "3", "0"), ("NEW", "three"), ("NEW", "3", "-1")])
+def test_a_measurement_that_makes_no_sense(server, a):
+    s = server((200, NOBODY))
+    r = s("measure.sh", *(s.new if z == "NEW" else z for z in a))
+    assert r.returncode == 2 and "measure.sh <commit>" in r.stdout and s.log == "", r
 
 
 def test_a_rehearsal_only_where_there_is_no_game(server):

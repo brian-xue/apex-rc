@@ -121,11 +121,12 @@ auto() { # what it did: apex.sh ssh "sudo journalctl -u apex-rc-update"
 }
 
 measure() { # [commit] [rounds] [minutes]. It goes on when this computer is gone
-  local commit
+  local commit rounds=${2:-3} minutes=${3:-10}
   commit=$(git rev-parse "${1:-HEAD}")
   installed
   remote "sudo install -m 0755 /dev/stdin /srv/apex-rc/measure.sh" <deploy/gcp/measure.sh
-  remote "sudo systemd-run --collect --unit apex-rc-measure --setenv APEX_REPOSITORY=$REPOSITORY /srv/apex-rc/measure.sh $commit ${2:-3} ${3:-10}"
+  # measure.sh ends itself long before RuntimeMaxSec, also after waiting for an update. That is only for a script that hangs
+  remote "sudo systemd-run --collect --unit apex-rc-measure --property RuntimeMaxSec=$((95 + rounds * (minutes + 5)))min --setenv APEX_REPOSITORY=$REPOSITORY /srv/apex-rc/measure.sh $commit $rounds $minutes"
   echo "To look: deploy/gcp/apex.sh measured. To end it: deploy/gcp/apex.sh ssh 'sudo systemctl stop apex-rc-measure'"
 }
 
