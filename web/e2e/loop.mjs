@@ -92,6 +92,11 @@ try {
   await driving();
   await pause();
   const tick = await p.evaluate(() => carGame.game.newest.tick);
+  const second = await p.context().newPage(); // another window gets no race, and the first one goes on
+  await second.goto(url);
+  await second.getByRole("button", { name: /^Start / }).click();
+  await second.getByRole("alert").getByText("in use in another window").waitFor({ timeout: 10000 });
+  await second.close();
   await click("Drive on");
   await p.evaluate(() => { globalThis.driveOn = true; });
   await p.waitForFunction((k) => carGame.game.newest.phase === "driving" && carGame.game.newest.tick > k + 50, tick, { timeout: 10000 });

@@ -3,7 +3,7 @@
     GET  /v1/catalog                      tracks, opponents, settings, versions
     GET  /v1/tracks/{name}/preview        the shape of a track, for the menu
     GET  /v1/assets/{kind}/{id}           a course, ghost or replay. It never changes
-    POST /v1/attempts                     prepare a race -> {"attempt", "status"}
+    POST /v1/attempts                     prepare a race -> {"attempt", "status"}. 409 while another window has one
     GET  /v1/best                         the personal best under given conditions
     GET  /v1/results/{replay}/telemetry   a lap as CSV and JSON, in the format of the research project
     GET  /v1/attempts/{id}                its status and, once ready, everything the client has to load
@@ -24,7 +24,7 @@ from typing import Literal
 from urllib.parse import parse_qs
 
 import numpy as np
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -37,6 +37,8 @@ from .link import Link
 
 STATIC = REPO / "backend/service/static"
 LOGIN = REPO / "backend/service/login.html"
+LOADING_S, OPENING_S = 3.0, 10.0  # a page asks for the race it has ordered many times a second, or once if it is hidden. Then it loads course and ghost, and connects
+GOODBYE_S = 1.0  # how long an order waits for the player to leave: the goodbye of a page may arrive after its next order
 
 
 class DriverOrder(BaseModel):
@@ -102,6 +104,8 @@ class Game:
         self.order: dict = {}
         self.status: dict = {}
         self.player: Player | None = None
+        self.window: str | None = None  # who has ordered the race that nobody drives yet
+        self.kept_until = 0.0  # and until when it waits for that page. 0: it has connected
         self.store = Store()
         self.link = Link(self.heard)
         self.saving: set[asyncio.Task] = set()
@@ -123,7 +127,27 @@ class Game:
             raise HTTPException(503, "The simulation is busy with a race.") from e
         return self.store.best(mine) if mine else None
 
-    async def prepare(self, order: Order) -> dict:
+    def taken(self, window: str | None) -> bool:
+        """Somebody drives, or a page other than ``window`` is loading a race. The page itself may think again: then its new order replaces the old one."""
+        return self.player is not None or (asyncio.get_running_loop().time() < self.kept_until and (window is None or window != self.window))
+
+    def keep(self):
+        """The page that has ordered the race is still there. A race to watch is over for the simulation once it is ready."""
+        status = self.status["status"]
+        seconds = LOADING_S if status == "preparing" else OPENING_S if status == "ready" and self.order["mode"] != "watch" else 0.0
+        self.kept_until = asyncio.get_running_loop().time() + seconds
+
+    async def free(self, window: str | None):
+        """Returns when a new race would disturb nobody. What follows without an ``await`` can rely on that."""
+        own = window is not None and window == self.window  # then the page has left its race. If its connection broke, that is noticed after 8 s
+        until = asyncio.get_running_loop().time() + (OPENING_S if own else GOODBYE_S)
+        while self.taken(window):
+            if asyncio.get_running_loop().time() > until:
+                raise HTTPException(409, "The game is in use in another window: a race is open or being prepared there. Leave it first, or try again in a few seconds if that window is gone.")
+            await asyncio.sleep(0.05)
+
+    async def prepare(self, order: Order, window: str | None = None) -> dict:
+        await self.free(window)
         d = order.model_dump()
         d["opponent"] = {k: v for k, v in (d["opponent"] or {}).items() if v is not None}
         if (z := d["opponent"].get("driver")) is not None and z.get("weights") is None:
@@ -137,8 +161,10 @@ class Game:
             d["opponent"] = {"replay": best["replay"]}
         elif d["mode"] != "practice" and not d["opponent"]:
             raise HTTPException(422, "Choose an opponent")
+        await self.free(window)  # again: looking for the best lap takes a moment, and somebody else may have been faster
         d["attempt"] = secrets.token_hex(4)
-        self.order, self.status = d, dict(attempt=d["attempt"], status="preparing", text="Loading")
+        self.order, self.status, self.window = d, dict(attempt=d["attempt"], status="preparing", text="Loading"), window
+        self.keep()
         self.link.send("prepare", d)
         return self.status
 
@@ -252,9 +278,10 @@ def create() -> FastAPI:
         return app.state.game
 
     @app.get("/v1/ready")
-    async def ready():
+    async def ready(request: Request):
         up = game().ready.is_set() and not game().dead
-        return JSONResponse(dict(ready=up), 200 if up or not deployed else 503)
+        inside = dict(playing=game().taken(None)) if local(request.headers.get("host")) else {}  # for an update, which waits until nobody plays
+        return JSONResponse(dict(ready=up, **inside), 200 if up or not deployed else 503)
 
     if deployed:
         page, one_at_a_time = LOGIN.read_text(), asyncio.Lock()
@@ -312,15 +339,17 @@ def create() -> FastAPI:
         return FileResponse(f, media_type="application/json", headers={"Content-Encoding": "gzip", "Cache-Control": "public, max-age=31536000, immutable"})
 
     @app.post("/v1/attempts")
-    async def attempts(order: Order):
+    async def attempts(order: Order, x_window: str | None = Header(None, max_length=64)):
         await game().ready.wait()
-        return await game().prepare(order)
+        return await game().prepare(order, x_window)
 
     @app.get("/v1/attempts/{attempt}")
     async def attempt(attempt: str):
         s = game().status
         if s.get("attempt") != attempt:
             raise HTTPException(404, "another race has been started since")
+        if game().kept_until:  # nobody has connected yet
+            game().keep()
         return s
 
     @app.get("/v1/results")
@@ -362,8 +391,10 @@ def create() -> FastAPI:
         g = game()
         if g.player is not None:
             return await ws.close(4409, "The game is already open in another window")
+        if ws.query_params.get("attempt", g.order.get("attempt")) != g.order.get("attempt"):
+            return await ws.close(4410, "Another race has been started since")
         me, mine = Player(ws), g.order.get("attempt")
-        g.player = me
+        g.player, g.kept_until = me, 0.0
         sender = asyncio.create_task(me.send_forever())
         try:
             while True:

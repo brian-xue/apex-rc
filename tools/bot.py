@@ -25,7 +25,7 @@ def identity(base: str, session: str | None) -> dict:
 
 
 def http(base, path, body=None, session=None):
-    r = urllib.request.Request(base + path, None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json", **identity(base, session)})
+    r = urllib.request.Request(base + path, None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json", "X-Window": "bot", **identity(base, session)})
     with urllib.request.urlopen(r, timeout=120) as f:
         d = f.read()
         if f.headers.get("Content-Encoding") == "gzip":

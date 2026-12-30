@@ -272,8 +272,10 @@ def test_a_late_goodbye_does_not_end_the_next_race(base):
         first = websockets.connect(base.replace("http", "ws") + "/v1/live", origin=base)
         prepared(base, track="Austin", mode="practice")
         ws = await first
-        s = prepared(base, track="Austin", mode="practice")
+        order = asyncio.create_task(asyncio.to_thread(prepared, base, track="Austin", mode="practice"))
+        await asyncio.sleep(1.5)  # its own page may be this late, another window would have been refused by now
         await ws.close()
+        s = await order
         await asyncio.sleep(0.2)
         async with websockets.connect(base.replace("http", "ws") + "/v1/live", origin=base) as ws:
             await ws.send(json.dumps(dict(type="start")))
@@ -328,6 +330,159 @@ def test_retry_key_counts_once(base):
 
     a, b, c = asyncio.run(go())
     assert a == b != c
+
+
+# ---------------------------------------------------------------- a second window
+def order_from(base, window, **order):
+    """-> (status, answer), as a page in ``window`` gets it"""
+    r = urllib.request.Request(base + "/v1/attempts", json.dumps(dict(dict(track="Austin", mode="practice"), **order)).encode(), {"Content-Type": "application/json", **({"X-Window": window} if window else {})})
+    try:
+        with urllib.request.urlopen(r, timeout=60) as f:
+            return f.status, json.loads(f.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def loaded(base, attempt):
+    while (s := http(base, f"/v1/attempts/{attempt}"))["status"] == "preparing":
+        time.sleep(0.05)
+    return s
+
+
+@pytest.fixture
+def windows(base):
+    """Nobody has the game before, and nobody afterwards: a race that cannot be prepared is over at once."""
+    def free():
+        while (z := order_from(base, "bot", mode="race", opponent=dict(driver=dict(controller="own:gone"))))[0] == 409:
+            pass
+        assert loaded(base, z[1]["attempt"])["status"] == "failed"
+
+    free()
+    yield
+    free()
+
+
+def live(base, attempt=None):
+    return websockets.connect(base.replace("http", "ws") + "/v1/live" + (f"?attempt={attempt}" if attempt else ""), origin=base)
+
+
+def test_a_second_window_does_not_touch_a_race(base, windows):
+    """The first window drives into the wall, tries again and is saved, whatever the second one orders meanwhile."""
+    answers = []
+
+    async def ask():
+        orders = (dict(), dict(mode="race", opponent=dict(level="easy")), dict(mode="watch", opponent=dict(level="easy")), dict(mode="personal"))
+        assert http(base, "/v1/ready") == {"ready": True, "playing": True}  # an update would wait
+        answers.extend(await asyncio.gather(*(asyncio.to_thread(order_from, base, w, track="Spielberg", **o) for o in orders for w in ("second", None))))
+
+    async def go():
+        asked = None
+
+        def drive(s):
+            nonlocal asked
+            asked = asked or asyncio.create_task(ask())
+            return dict(steer=1.0, throttle=0.3, brake=0, gear="F") if asked.done() else dict(steer=0, throttle=0, brake=1, gear="F")
+
+        r = await race(base, dict(track="Austin", mode="practice"), laps=1, drive=drive, timeout=60)
+        await asked
+        return r
+
+    for left in (2, 1, 0) if SHARED else (0,):
+        try:
+            r = asyncio.run(go())
+            break
+        except Paused:
+            if not left:
+                raise
+    assert len(answers) >= 8 and {code for code, _ in answers} == {409} and all("another window" in a["detail"] for _, a in answers), answers
+    assert [e["outcome"] for e in r["events"] if e.get("event") == "end"] == ["wall"] and r["results"][0]["saved"]
+    ticks = [k for k, _ in r["arrivals"]]
+    assert ticks == sorted(set(ticks)) and (SHARED or len(ticks) == ticks[-1] - ticks[0] + 1)  # not one state was lost
+    assert http(base, f"/v1/attempts/{r['prepared']['attempt']}")["status"] == "ready"  # still the race the service knows
+    assert order_from(base, "second")[0] == 200  # and now the first window has left
+
+
+def test_a_retry_after_a_refused_order_is_the_same_race(base, windows):
+    async def go():
+        a = (await asyncio.to_thread(order_from, base, "first"))[1]["attempt"]
+        await asyncio.to_thread(loaded, base, a)
+        async with live(base, a) as ws:
+            await ws.send(json.dumps(dict(type="start")))
+            assert (await asyncio.to_thread(order_from, base, "second", track="Spielberg"))[0] == 409
+            await ws.send(json.dumps(dict(type="restart", key="k")))
+            async with asyncio.timeout(10):
+                again = None
+                async for text in ws:
+                    m = json.loads(text)
+                    if m["type"] == "restarted":
+                        again = m["attempt"]
+                    elif again and m["type"] == "state":
+                        return a, again, m["attempt"]
+
+    a, again, told = asyncio.run(go())
+    assert again == told == f"{a}.1"
+
+
+def test_a_race_that_is_being_prepared_belongs_to_its_window(base, windows):
+    code, a = order_from(base, "first")
+    assert code == 200 and order_from(base, "second")[0] == 409 and order_from(base, None)[0] == 409
+    assert loaded(base, a["attempt"])["status"] == "ready"
+    assert order_from(base, "second")[0] == 409  # the first one is loading its course now
+    code, b = order_from(base, "first", mode="race", opponent=dict(level="normal"))  # it has thought again: no need to wait
+    assert code == 200 and status_of(base, f"/v1/attempts/{a['attempt']}") == 404
+    assert loaded(base, b["attempt"])["mode"] == "race"
+
+    async def go():
+        async with live(base, a["attempt"]) as late:  # an old order does not get hold of the new race
+            with pytest.raises(websockets.ConnectionClosed) as e:
+                await late.recv()
+            assert e.value.rcvd.code == 4410
+        async with live(base, b["attempt"]) as ws:
+            await ws.send(json.dumps(dict(type="start")))
+            async with asyncio.timeout(5):
+                while (m := json.loads(await ws.recv()))["type"] != "state":
+                    pass
+            return m["attempt"]
+
+    assert asyncio.run(go()) == b["attempt"]
+
+
+def test_of_two_orders_at_once_one_wins(base, windows):
+    async def go():
+        return await asyncio.gather(*(asyncio.to_thread(order_from, base, f"window {k}") for k in range(6)))
+
+    answers = asyncio.run(go())
+    assert sorted(code for code, _ in answers) == [200] + [409] * 5
+    a = next(a for code, a in answers if code == 200)["attempt"]
+    assert loaded(base, a)["status"] == "ready"  # the winner is not disturbed
+
+
+def test_what_nobody_waits_for_is_given_up(base, windows):
+    """A window that was closed while it loaded, one that lost its connection, and a race that is only watched."""
+    from backend.service.app import LOADING_S
+
+    assert order_from(base, "closed")[0] == 200
+    t, codes = time.monotonic(), []
+    while not codes or codes[-1] != 200:
+        codes.append(order_from(base, "next")[0])
+        assert time.monotonic() - t < LOADING_S + 2
+    assert codes[0] == 409 and time.monotonic() - t > LOADING_S - 1
+
+    async def cut():
+        a = (await asyncio.to_thread(order_from, base, "next"))[1]["attempt"]
+        await asyncio.to_thread(loaded, base, a)
+        ws = await live(base, a)
+        await ws.send(json.dumps(dict(type="start")))
+        await ws.recv()
+        ws.transport.abort()  # no goodbye
+
+    asyncio.run(cut())
+    code, a = order_from(base, "other", mode="watch", opponent=dict(level="normal"))
+    assert code == 200 and loaded(base, a["attempt"])["status"] == "ready"
+    assert order_from(base, "third")[0] == 200
+    code, a = order_from(base, "third", opponent=dict(driver=dict(controller="own:gone")), mode="race")
+    assert code == 200 and loaded(base, a["attempt"])["status"] == "failed"
+    assert order_from(base, "fourth")[0] == 200  # nothing to wait for either
 
 
 # ---------------------------------------------------------------- records, without a server

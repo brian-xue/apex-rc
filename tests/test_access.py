@@ -124,6 +124,8 @@ def deployed(tmp_path_factory, secret):
 def test_nothing_without_signing_in(deployed, secret, monkeypatch):
     port, _ = deployed
     assert ask(port, "/v1/ready", {"Host": "127.0.0.1"})[0] == 200  # for the health check
+    assert json.loads(ask(port, "/v1/ready", {"Host": "127.0.0.1"})[2]) == {"ready": True, "playing": False}  # for an update
+    assert json.loads(ask(port, "/v1/ready")[2]) == {"ready": True}  # nobody else learns whether somebody plays
     assert ask(port, "/v1/catalog", {"Host": "127.0.0.1"})[0] == 403
     for path in ("/v1/catalog", "/v1/results", "/v1/openapi.json", "/index.html", "/v1/assets/ghosts/0123456789abcdef", "/login/../v1/results", "//v1/results"):
         assert ask(port, path)[0] == 401, path

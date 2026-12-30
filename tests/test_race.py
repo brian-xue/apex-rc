@@ -1,7 +1,12 @@
 """Rules, timing and ghosts, on the real Austin."""
 
 import contextlib
+import io
 import math
+import sqlite3
+import tarfile
+import threading
+import types
 
 import numpy as np
 import pytest
@@ -276,9 +281,6 @@ def test_only_what_is_held_at_the_start_counts(tmp_path, monkeypatch):
 
 
 def test_a_backup_holds_everything_and_can_be_unpacked_elsewhere(tmp_path, monkeypatch):
-    import io
-    import tarfile
-
     from backend.paths import asset
     from backend.records import backup
     from backend.records.store import Store
@@ -299,3 +301,125 @@ def test_a_backup_holds_everything_and_can_be_unpacked_elsewhere(tmp_path, monke
         monkeypatch.setenv("CAR_GAME_HOME", str(there))
         with contextlib.closing(Store()) as s:
             assert s.best("c")["replay"] == mine["replay"] and asset("replays", mine["replay"]).is_file()
+
+
+def lap_of(store, name, valid=True):
+    meta = dict(mode="race", handling="simcade", record_class="c", event=dict(key="k", track="Austin", direction="forward", grip=1.0), outcome="finished", valid=valid,
+                reason=None if valid else "off_track", ranked=True, laps=[], lap_time=30.0, splits=[10.0, 20.0, 30.0], complete=True)
+    return store.add(name, meta, np.zeros((3, len(COLUMNS))))["replay"]
+
+
+def unpacked(data, there):
+    """-> the recordings that the laps in a backup refer to. The archive has exactly these, whole, and the game opens it."""
+    data.seek(0)
+    with tarfile.open(fileobj=data) as t:
+        t.extractall(there, filter="data")
+    with contextlib.closing(sqlite3.connect(there / "records.sqlite")) as db:
+        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        wanted = {r for (r,) in db.execute("SELECT replay FROM laps WHERE replay IS NOT NULL")}
+        assert db.execute("SELECT COUNT(*) FROM bests JOIN laps ON laps.id = bests.lap WHERE replay IS NULL").fetchone()[0] == 0
+    files = {f.name: f for f in there.glob("replays/*")}
+    assert set(files) == {f"{r}.json.gz" for r in wanted}
+    assert all(unpack(f.read_bytes())[1]["id"] == name[:16] for name, f in files.items())
+    return wanted
+
+
+@pytest.fixture
+def here(tmp_path, monkeypatch):
+    from backend.records.store import Store
+
+    monkeypatch.setenv("CAR_GAME_HOME", str(tmp_path / "here"))
+    with contextlib.closing(Store()) as s:
+        yield s
+        assert not list((tmp_path / "here").glob(".backup-*"))
+
+
+def test_backups_while_laps_are_saved_removed_and_pruned(here, tmp_path, monkeypatch):
+    from backend.records import backup
+    from backend.records.store import KEEP_FAILED, Store
+
+    done, count = threading.Event(), 0
+    best = lap_of(here, "best")
+    for k in range(KEEP_FAILED):
+        lap_of(here, f"failed {k}", valid=False)
+
+    def play():
+        nonlocal count
+        while not done.is_set():
+            lap_of(here, f"more {count}", valid=False)  # the oldest failed one goes
+            here.remove(lap_of(here, f"short {count}"))
+            count += 1
+
+    player = threading.Thread(target=play, daemon=True)
+    player.start()
+    try:
+        for k in range(12):
+            backup.write(out := io.BytesIO())
+            assert best in unpacked(out, tmp_path / f"there {k}")
+    finally:
+        done.set()
+        player.join()
+    assert count > KEEP_FAILED  # so many that every failed lap of the beginning has gone
+    monkeypatch.setenv("CAR_GAME_HOME", str(tmp_path / "there 11"))
+    with contextlib.closing(Store()) as s:  # to play on with
+        assert s.best("c")["replay"] == best and lap_of(s, "after")
+
+
+@pytest.mark.parametrize("links", [True, False])
+def test_a_backup_keeps_what_the_game_removes_while_it_is_written(here, tmp_path, monkeypatch, links):
+    from backend.records import backup
+    from backend.records.store import KEEP_FAILED
+
+    if not links:  # as on some disks
+        monkeypatch.setattr(backup.os, "link", lambda *_: (_ for _ in ()).throw(PermissionError("no links here")))
+    mine = {lap_of(here, "a"), lap_of(here, "b"), *(lap_of(here, f"failed {k}", valid=False) for k in range(KEEP_FAILED))}
+
+    add = tarfile.TarFile.add
+
+    def and_then_the_game_goes_on(tar, f, name, **more):
+        add(tar, f, name, **more)
+        if name == "records.sqlite":
+            for k in range(KEEP_FAILED):
+                lap_of(here, f"later {k}", valid=False)
+            for r in mine:
+                here.remove(r)
+
+    monkeypatch.setattr(tarfile.TarFile, "add", and_then_the_game_goes_on)
+    backup.write(out := io.BytesIO())
+    assert unpacked(out, tmp_path / "there") == mine
+    assert not mine & {h["replay"] for h in here.history(100)}
+
+
+def test_a_backup_that_cannot_be_consistent_is_none(here, tmp_path, monkeypatch, capfd):
+    from backend.paths import asset
+    from backend.records import backup
+    from backend.service import cli
+
+    monkeypatch.setattr(backup, "PAUSE_S", 0.001)
+    a, b = lap_of(here, "a"), lap_of(here, "b")
+    keep, seen = backup.keep, []
+
+    def too_late(f, to):  # saved after the first look, and removed right after the database was copied: the next copy does not know the lap
+        if f.name.startswith(b):
+            seen.append(b)
+            if len(seen) == 1:
+                return False
+            here.remove(b)
+        return keep(f, to)
+
+    monkeypatch.setattr(backup, "keep", too_late)
+    backup.write(out := io.BytesIO())
+    assert unpacked(out, tmp_path / "there") == {a} and seen == [b, b]
+    monkeypatch.setattr(backup, "keep", keep)
+
+    asset("replays", a).unlink()  # lost, and no newer copy changes that
+    with pytest.raises(backup.Inconsistent, match=a):
+        backup.write(out := io.BytesIO())
+    assert out.getvalue() == b""
+    monkeypatch.setattr(cli.sys.stdout, "isatty", lambda: False, raising=False)
+    assert cli.backup(types.SimpleNamespace()) == 1
+    said = capfd.readouterr()
+    assert said.out == "" and a in said.err
+    assert here.remove(a)
+    backup.write(out := io.BytesIO())
+    assert unpacked(out, tmp_path / "again") == set()
