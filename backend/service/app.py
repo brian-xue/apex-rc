@@ -189,6 +189,8 @@ def create(sessions: int = SESSIONS) -> FastAPI:
             return await ws.close(4410, "Another race has been started since")
         if p is None or p.player is not None:
             return await ws.close(4409, "The game is already open in another window")
+        if why := p.too_late():
+            return await ws.close(4408, why)
         me, mine = Player(ws), p.order.get("attempt")
         p.enter(me)
         sender = asyncio.create_task(me.send_forever())

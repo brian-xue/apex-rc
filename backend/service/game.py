@@ -63,8 +63,14 @@ class Place:
             return now - self.moved < PAUSED_S
         return now < self.kept_until and (window is None or window != self.window)
 
+    def too_late(self) -> str | None:
+        """Why the page that has this place cannot go on: its time was over when an update closed the game. The update has been told that nobody plays, and relies on it."""
+        return None if self.taken() else closing()
+
     def keep(self):
         """The page that has ordered the race is still there. A race to watch is over for the simulation once it is ready."""
+        if self.too_late():
+            return
         status = self.status["status"]
         seconds = LOADING_S if status == "preparing" else OPENING_S if status == "ready" and self.order["mode"] != "watch" else 0.0
         self.kept_until = asyncio.get_running_loop().time() + seconds
@@ -106,7 +112,12 @@ class Place:
     def ask(self, kind: str, *what):
         """The player wants something of the simulation."""
         if kind != "input":  # a page sends these also while its race is paused
-            self.moved = asyncio.get_running_loop().time()
+            if not (why := self.too_late()):
+                self.moved = asyncio.get_running_loop().time()
+            elif kind != "leave" and self.player:
+                self.player.dismiss(4408, why)
+                self.player = None
+                return
         self.send(kind, *what)
 
     def heard(self, m: tuple):

@@ -361,6 +361,83 @@ def note(home, **what):
     (home / "update.json").write_text(json.dumps(what))
 
 
+def test_a_closed_game_revives_no_expired_race(home):
+    """An update has closed the game and has heard that nobody plays. It relies on that, so whoever comes back too late hears why, however they try. Ten minutes are one and a half seconds here."""
+    async def ask(base, path):
+        return await asyncio.to_thread(http, base, path)
+
+    async def playing(base):
+        return (await ask(base, "/v1/ready"))["playing"]
+
+    def close(yes=True):
+        now = time.time()
+        note(home, since=now, until=now + 60, closed=yes)
+
+    async def refused(ws):
+        with pytest.raises(websockets.ConnectionClosed) as e:
+            while True:
+                await ws.recv()
+        assert e.value.rcvd.code == 4408 and "new version" in e.value.rcvd.reason
+
+    async def ordered(base, window):
+        code, a = await asyncio.to_thread(order_from, base, window, mode="practice")
+        assert code == 200 and (await asyncio.to_thread(loaded, base, a["attempt"]))["status"] == "ready", a
+        return a["attempt"]
+
+    async def an_order(base):
+        a = await ordered(base, "a")
+        close()
+        for _ in range(5):  # the page is still there: it keeps what it has
+            await asyncio.sleep(0.4)
+            await ask(base, f"/v1/attempts/{a}")
+            assert await playing(base)
+        await asyncio.sleep(1.3)
+        assert not await playing(base)  # what the update hears
+        for _ in range(3):
+            assert (await ask(base, f"/v1/attempts/{a}"))["status"] == "ready" and not await playing(base)
+        async with live(base, a) as ws:
+            await refused(ws)
+        assert not await playing(base)
+        close(False)  # and without an update, a page that was hidden for a while goes on as ever
+        await ask(base, f"/v1/attempts/{a}")
+        assert await playing(base)
+        async with live(base, a) as ws:
+            await ws.send('{"type":"start"}')
+            while json.loads(await ws.recv())["type"] != "state":
+                pass
+
+    async def paused(base, window, kind):
+        async def hears(what):
+            async with asyncio.timeout(20):
+                while what not in ((m := json.loads(await ws.recv()))["type"], m.get("event")):
+                    pass
+
+        async with live(base, await ordered(base, window)) as ws:
+            await ws.send('{"type":"start"}')
+            await hears("suspended")  # nobody steers
+            close()
+            await ws.send('{"type":"resume"}')  # in time: whoever has a race open can go on with it
+            await hears("state")
+            assert await playing(base)
+            await hears("suspended")
+            await asyncio.sleep(1.7)
+            await ws.send(json.dumps(dict(type=kind, key="k", reason="focus")))
+            await refused(ws)
+
+    async def go(base):
+        await an_order(base)
+        for two in (("resume", "restart"), ("suspend", "start")):
+            close(False)
+            await asyncio.gather(*(paused(base, w, kind) for w, kind in zip("ab", two, strict=True)))
+            assert not await playing(base)
+
+    try:
+        with service(home, sessions=2, PAUSED_S=1.5, OPENING_S=1.0) as base:
+            asyncio.run(go(base))
+    finally:
+        (home / "update.json").unlink(missing_ok=True)
+
+
 def test_an_update_that_has_waited_for_long_lets_nobody_begin(home, two):
     now = time.time()
     try:
