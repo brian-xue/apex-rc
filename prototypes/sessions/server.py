@@ -10,6 +10,7 @@ APEX_PLACES     how many may race at the same time (2)
 APEX_LAYOUT     own: a simulation process for each place. shared: one for all, to compare
 APEX_PREPARE    builder: in the process of low priority. worker: in the simulation process of the place, as the game does it today
 APEX_START      spawn, or forkserver: the simulations share the memory of what they have loaded (Linux)
+APEX_SAVE       service: a lap is packed there, as today. aside: in a process of its own, so that nobody else waits for it
 APEX_IDLE_S     a place where nothing has moved for so long is given to somebody else when all are taken (300)
 """
 
@@ -139,6 +140,8 @@ class House:
         self.builds = os.environ.get("APEX_PREPARE", "builder") == "builder"
         self.ready, self.catalog, self.dead, self.closing = asyncio.Event(), None, False, False
         self.store, self.saving, self.classes, self.asked = Store(), set(), {}, {}
+        if os.environ.get("APEX_SAVE") == "aside":
+            processes.pack_aside()
         self.shared = processes.Line(processes.shared, (self.limit,), self.sort, "simulation of all") if os.environ.get("APEX_LAYOUT") == "shared" else None
         self.builder = processes.Line(processes.builder, (), self.built, "builder")
         self.places = [Place(self, k) for k in range(self.limit)]
@@ -302,6 +305,21 @@ def create():
             if g.player is me:  # otherwise the place has somebody else by now
                 g.player = None
                 g.link.send("leave", mine)
+
+    if os.environ.get("APEX_PROBE"):
+
+        @app.post("/v1/bench/save")
+        async def save_one():
+            """A lap ends somewhere, the same way as in Game.save."""
+            from backend.paths import data_dir
+            from backend.race.recording import unpack
+
+            if not hasattr(app.state, "lap"):
+                app.state.lap = await asyncio.to_thread(unpack, next((data_dir() / "ghosts").glob("[!.]*")).read_bytes())
+            table, meta = app.state.lap
+            about = dict(mode="race", handling="simcade", record_class="made", event=dict(meta["event"], key="made"), outcome="finished", valid=True, reason=None, ranked=True, laps=[], lap_time=meta["lap_time"],
+                         splits=meta["splits"], complete=True, ghost=None, ghost_meta=None)
+            return await asyncio.to_thread(house().store.add, os.urandom(6).hex(), about, table.copy())
 
     if game.STATIC.is_dir():
         app.mount("/", game.StaticFiles(directory=game.STATIC, html=True))

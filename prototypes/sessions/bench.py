@@ -4,7 +4,7 @@
 
 --races     how many people race. Each is a process with its own connection, and drives lap after lap on a track of its own
 --also      what happens beside the races: nothing, ghosts (one more person keeps asking for races whose course and ghost do not exist yet), menus (somebody
-            looks through records, previews and exports), build (another program keeps one processor busy, like an update that is being built)
+            looks through 200 laps, previews and exports), saves (every second a lap of Austin ends somewhere and is saved), build (another program keeps one processor busy, like an update that is being built)
 --server-cpus, --client-cpus   Linux: which processors the server and everything beside it get, and which the people. As in 0,1 and 2,3
 --proxy     the port of an HTTPS proxy in front of the server, as when it is deployed
 
@@ -34,7 +34,7 @@ import urllib.request
 import numpy as np
 
 TRACKS = ("Austin", "Spielberg", "Monza", "Budapest", "Sakhir", "Catalunya")  # one for each race
-FRESH = ("Hockenheim", "IMS", "Melbourne", "MexicoCity", "Montreal", "Nuerburgring", "Oschersleben", "Sepang", "Shanghai", "Silverstone", "Sochi", "Spa", "SaoPaulo", "YasMarina", "Zandvoort")
+FRESH = ("Hockenheim", "Melbourne", "MexicoCity", "Montreal", "MoscowRaceway", "Nuerburgring", "Oschersleben", "SaoPaulo", "Sepang", "Shanghai", "Silverstone", "Sochi", "Spa", "YasMarina", "Zandvoort")
 BEHIND_MS = 15
 LINUX = sys.platform == "linux"
 
@@ -151,6 +151,28 @@ def looks_around(base, until, told):
         time.sleep(0.7)
 
 
+def saves(base, until, told):
+    while time.time() < until:
+        t0 = time.perf_counter()
+        ask(base, "/v1/bench/save", {})
+        told.append((time.perf_counter() - t0, 1))
+        time.sleep(1.0)
+
+
+def many_laps(home: pathlib.Path):
+    """A history to look through: the lap of a ghost, 200 times."""
+    os.environ["CAR_GAME_HOME"] = str(home)
+    from backend.race.recording import unpack
+    from backend.records.store import Store
+
+    table, meta = unpack(next((home / "ghosts").glob("[!.]*")).read_bytes())
+    s = Store()
+    for k in range(200):
+        s.add(f"made-{k}", dict(mode="race", handling="simcade", record_class="made", event=dict(meta["event"], key="made"), outcome="finished", valid=True, reason=None, ranked=True, laps=[], lap_time=meta["lap_time"],
+                                splits=meta["splits"], complete=True, ghost=None, ghost_meta=None), table)
+    s.close()
+
+
 # ---------------------------------------------------------------- the computer
 def family(pid: int) -> list[int]:
     out = [pid]
@@ -216,10 +238,11 @@ def main():
     q = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     q.add_argument("--races", type=int, default=2)
     q.add_argument("--seconds", type=float, default=55)
-    q.add_argument("--also", choices=("nothing", "ghosts", "menus", "build"), default="nothing")
+    q.add_argument("--also", choices=("nothing", "ghosts", "menus", "saves", "build"), default="nothing")
     q.add_argument("--layout", choices=("own", "shared"), default="own")
     q.add_argument("--prepare", choices=("builder", "worker"), default="builder")
     q.add_argument("--start", choices=("spawn", "forkserver"), default="spawn")
+    q.add_argument("--save", choices=("service", "aside"), default="service", help="where a lap is packed: in the service as today, or in a process of its own")
     q.add_argument("--server-cpus", default="")
     q.add_argument("--client-cpus", default="")
     q.add_argument("--port", type=int, default=8027)
@@ -230,7 +253,7 @@ def main():
     server, clients = ({int(c) for c in z.split(",") if c} for z in (a.server_cpus, a.client_cpus))
     home = a.home or pathlib.Path(tempfile.mkdtemp(prefix="bench-"))
     probe = pathlib.Path(tempfile.mkdtemp(prefix="probe-"))
-    env = dict(os.environ, CAR_GAME_HOME=str(home), APEX_PROBE=str(probe), APEX_PLACES=str(a.races + (a.also == "ghosts")), APEX_LAYOUT=a.layout, APEX_PREPARE=a.prepare, APEX_START=a.start)
+    env = dict(os.environ, CAR_GAME_HOME=str(home), APEX_PROBE=str(probe), APEX_PLACES=str(a.races + (a.also == "ghosts")), APEX_LAYOUT=a.layout, APEX_PREPARE=a.prepare, APEX_START=a.start, APEX_SAVE=a.save)
     pin = ["taskset", "-c", a.server_cpus] if LINUX and server else []
     if LINUX and clients:
         os.sched_setaffinity(0, clients)
@@ -248,7 +271,7 @@ def main():
                 if service.poll() is not None:
                     raise SystemExit("the server has ended") from None
             time.sleep(0.1)
-        out = dict(races=a.races, also=a.also, layout=a.layout, prepare=a.prepare, start=a.start, proxy=bool(a.proxy), up_s=round(time.perf_counter() - t0, 1), platform=sys.platform)
+        out = dict(races=a.races, also=a.also, layout=a.layout, prepare=a.prepare, start=a.start, save=a.save, proxy=bool(a.proxy), up_s=round(time.perf_counter() - t0, 1), platform=sys.platform)
         if LINUX:
             out["memory_idle_MB"] = round(sum(m["Pss"] for m in memory(family(service.pid)).values()))
         first = []  # what the first person on an empty server waits for: a course and a ghost, with nothing else going on
@@ -257,6 +280,8 @@ def main():
             prepared(near, dict(track=TRACKS[k], handling="simcade", opponent=dict(level="normal")), f"person-{k}")
             first.append(round(time.perf_counter() - t, 2))
         out["prepare_alone_s"] = first
+        if a.also == "menus":
+            many_laps(home)
         begin = time.time() + 3.0
         until = begin + a.seconds + 5
         ctx = multiprocessing.get_context("spawn")
@@ -272,7 +297,7 @@ def main():
         elif a.also != "nothing":
             import threading
 
-            threading.Thread(target=dict(ghosts=asks_for_ghosts, menus=looks_around)[a.also], args=(near, until - 2, told), daemon=True).start()
+            threading.Thread(target=dict(ghosts=asks_for_ghosts, menus=looks_around, saves=saves)[a.also], args=(near, until - 2, told), daemon=True).start()
         time.sleep(max(0.0, until - 1 - time.time()))
         w1 = time.perf_counter()
         if LINUX:
@@ -312,11 +337,11 @@ def main():
         out["service_holds_up_ms"] = spread(z[(z[:, 0] >= w0) & (z[:, 0] <= w1), 1])
     people = [p for p in out["people"] if "states" in p]
     out["worst"] = dict(
-        late_states_percent=max((p["late_states_percent"] or 0 for p in people), default=None), silence_max_ms=max((p["silence_ms"]["max"] for p in people), default=None),
-        later_p99_ms=max((p["later_than_best_ms"]["p99"] for p in people), default=None), input_to_state_p99_ms=max((p["input_to_state_ms"]["p99"] for p in people if p["input_to_state_ms"]), default=None),
+        late_states_percent=max((p["late_states_percent"] or 0 for p in people), default=None), silence_max_ms=max((p["silence_ms"]["max"] for p in people if p["silence_ms"]), default=None),
+        later_p99_ms=max((p["later_than_best_ms"]["p99"] for p in people if p["later_than_best_ms"]), default=None), input_to_state_p99_ms=max((p["input_to_state_ms"]["p99"] for p in people if p["input_to_state_ms"]), default=None),
         tick_late_p99_ms=max((t["late_ms"]["p99"] for t in ticks if t["late_ms"]), default=None), tick_late_max_ms=max((t["late_ms"]["max"] for t in ticks if t["late_ms"]), default=None),
-        tick_work_p50_ms=statistics.median(t["work_ms"]["p50"] for t in ticks if t["work_ms"]) if ticks else None, tick_work_p99_ms=max((t["work_ms"]["p99"] for t in ticks if t["work_ms"]), default=None),
-        paused=sum(len(p["paused"]) for p in people), lost=sum(p["lost"] for p in people))
+        tick_work_p50_ms=statistics.median(t["work_ms"]["p50"] for t in ticks if t["work_ms"]) if any(t["work_ms"] for t in ticks) else None, tick_work_p99_ms=max((t["work_ms"]["p99"] for t in ticks if t["work_ms"]), default=None),
+        service_max_ms=out.get("service_holds_up_ms", {}).get("max"), never_drove=len(out["people"]) - sum(bool(p.get("states")) for p in out["people"]), paused=sum(len(p["paused"]) for p in people), lost=sum(p["lost"] for p in people))
     text = json.dumps(out, indent=1)
     if a.out:
         a.out.write_text(text)

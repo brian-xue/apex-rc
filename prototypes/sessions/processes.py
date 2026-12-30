@@ -202,6 +202,25 @@ def shared(pipe, places: int):
             write_down(f"place-{k}", z)
 
 
+# ---------------------------------------------------------------- packing a lap
+def pack_aside():
+    """json and NumPy hold the interpreter while they turn a lap into text, and with it everybody's states. In another process they hold up nobody."""
+    from concurrent.futures import ProcessPoolExecutor
+
+    from backend.race import recording
+
+    pool, pack = ProcessPoolExecutor(1, multiprocessing.get_context("spawn"), initializer=os.nice, initargs=(5,)), recording.pack
+    pool.submit(int).result()  # it is there before the first lap
+    recording.pack = lambda table, meta: pool.submit(_pack, table, meta).result()
+    assert recording.pack is not pack
+
+
+def _pack(table, meta):
+    from backend.race.recording import pack
+
+    return pack(table, meta)
+
+
 # ---------------------------------------------------------------- what may take its time
 def builder(pipe):
     """Makes courses and ghosts, one after the other, and only with the time that no race needs. Two places that want the same get it once."""
