@@ -11,10 +11,14 @@ CPUS=${APEX_CPUS:-} # for a rehearsal on a larger computer: the processors that 
 
 die() { echo "$*"; exit 1; }
 
-playing() { # asked from outside the container, which takes 5 ms of the processor and not 100
-  local at
-  at=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$GAME" 2>/dev/null | cut -d' ' -f1)
-  [ -n "$at" ] && curl -fsS -m 4 -H 'Host: 127.0.0.1' "http://$at:8017/v1/ready" 2>/dev/null | grep -q '"playing": *true'
+at=''
+playing() { # asked from outside the container, which takes 5 ms of the processor and not 100. Docker is only asked for the address again when nobody answers
+  local answer
+  if [ -z "$at" ] || ! answer=$(curl -fsS -m 4 -H 'Host: 127.0.0.1' "http://$at:8017/v1/ready" 2>/dev/null); then
+    at=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$GAME" 2>/dev/null | cut -d' ' -f1)
+    [ -n "$at" ] && answer=$(curl -fsS -m 4 -H 'Host: 127.0.0.1' "http://$at:8017/v1/ready" 2>/dev/null) || return 1
+  fi
+  grep -q '"playing": *true' <<<"$answer"
 }
 
 unless_somebody_plays() { # <command>

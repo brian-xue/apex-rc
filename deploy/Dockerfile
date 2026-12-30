@@ -33,6 +33,7 @@ ARG RACING_VERSION
 RUN echo "$RACING_VERSION" | grep -Eqx '[0-9a-f]{40}'
 ENV CAR_GAME_RACING_VERSION=$RACING_VERSION
 EXPOSE 8017
-HEALTHCHECK --interval=15s --timeout=5s --start-period=90s --start-interval=2s --retries=4 \
-  CMD ["python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8017/v1/ready', timeout=4)"]
+# Without Python: to start one took a tenth of a second of the processor, every 15 s, and with two races at once the ticks at that moment came late
+HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --start-interval=2s --retries=3 \
+  CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8017 && printf 'GET /v1/ready HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' >&3 && read -r -t 4 -u 3 _ code _ && [ \"$code\" = 200 ]"]
 CMD ["car-game", "serve", "--host", "0.0.0.0"]
