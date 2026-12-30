@@ -96,3 +96,34 @@ jobs:
           name: play-through
           path: shots
           retention-days: 7
+
+  deployment:
+    name: Deployment on Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - name: Build and start it as on a server
+        run: |
+          mkdir -m 777 "$RUNNER_TEMP/data"
+          touch "$RUNNER_TEMP/password"
+          { echo APEX_HOST=localhost; echo "APEX_DATA=$RUNNER_TEMP/data"; echo "APEX_PASSWORD_FILE=$RUNNER_TEMP/password"; echo "APEX_RACING=$(git -C vendor/racing rev-parse HEAD)"; } > deploy/.env
+          docker compose -f deploy/compose.yaml build --quiet
+          openssl rand -base64 18 | docker run --rm -i apex-rc:local car-game password > "$RUNNER_TEMP/password"
+          docker compose -f deploy/compose.yaml up -d --wait --wait-timeout 120
+      - name: Closed to others, open with a session, and it computes a ghost
+        run: |
+          at() { curl -sk -o "$RUNNER_TEMP/answer" -w '%{http_code}' "$@"; }
+          for i in $(seq 20); do [ "$(at https://localhost/v1/ready)" = 200 ] && break; sleep 1; done
+          [ "$(at https://localhost/v1/catalog)" = 401 ]
+          [ "$(at http://localhost/v1/catalog)" = 308 ]
+          mine=(-H "Cookie: __Host-apex=$(docker exec apex-rc-game-1 car-game session)" -H "Origin: https://localhost" -H "Content-Type: application/json")
+          [ "$(at "${mine[@]}" https://localhost/v1/catalog)" = 200 ]
+          [ "$(jq '[.tracks[] | select(.installed)] | length' "$RUNNER_TEMP/answer")" = 22 ]
+          at "${mine[@]}" -d '{"track": "Spielberg", "opponent": {"level": "expert"}}' https://localhost/v1/attempts
+          id=$(jq -r .attempt "$RUNNER_TEMP/answer")
+          for i in $(seq 60); do at "${mine[@]}" "https://localhost/v1/attempts/$id"; [ "$(jq -r .status "$RUNNER_TEMP/answer")" = preparing ] || break; sleep 1; done
+          jq -e '.status == "ready" and .ghost_meta.valid' "$RUNNER_TEMP/answer"
+          docker exec apex-rc-game-1 car-game backup | tar -tz | grep -q records.sqlite
+      - if: failure()
+        run: docker compose -f deploy/compose.yaml logs --tail 100

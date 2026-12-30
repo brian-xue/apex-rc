@@ -1,0 +1,26 @@
+{
+	admin off
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$APEX_HOST} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Content-Security-Policy "frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
+		# Not no-referrer: then Chrome sends "Origin: null" with the sign-in form, and the game refuses it
+		Referrer-Policy same-origin
+		-Server
+	}
+	reverse_proxy game:8017
+	log {
+		output stdout
+		format filter {
+			request>headers delete
+			resp_headers delete
+		}
+	}
+}

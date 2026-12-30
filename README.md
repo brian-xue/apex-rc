@@ -123,3 +123,5 @@ Every pull request runs lint, all tests, the client build, `loop.mjs` and `assis
 `uv run python -m backend.race.verify var/replays/*.gz` drives recorded laps again from their commands and reports the first difference, if there is one.
 
 Data goes to `var/` (or `CAR_GAME_HOME`).
+
+The game can also run on a server and be played from anywhere, with a password. [How to deploy it](docs/deployment.md) on one Google Cloud VM, with costs and measurements.

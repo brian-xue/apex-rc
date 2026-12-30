@@ -18,6 +18,8 @@ Everything is JSON. Positions are map metres, time is seconds or 10 ms ticks (ti
 
 The service answers only to its own page: `Host` must be this computer and `Origin`, if there is one, must be the service itself.
 
+[Deployed](../docs/deployment.md), `Host` must be the public name, and everything but `/login` and `GET /v1/ready` needs a session: without one, 401, or for a page the way to `/login`. `POST`, `DELETE` and the WebSocket must name the page in `Origin`. `GET /v1/ready` answers 503 as long as nobody can play.
+
 ## WebSocket `/v1/live`
 
 One player at a time. A second connection is closed with code 4409.
@@ -28,7 +30,7 @@ To the service:
 {"v": 1, "type": "input", "attempt": "a7", "seq": 92, "steer": 0.24, "throttle": 0.32, "brake": 0, "gear": "F", "keys": "st"}
 ```
 
-`steer` is -1 (right) to 1 (left), the pedals are 0 to 1, `gear` is `F` or `R`. `keys` names what comes from keys, not from an axis: `s` steering, `t` throttle, `b` brake. Only that follows the `keyboard` settings; without `keys`, nothing does. The newest input counts; a key pressed and released between two ticks still counts for one tick. Only changes count as pressed: send each one at once, and repeat what is held at least every 100 ms. A repeat never makes a press longer. Inputs of an old attempt or with an old `seq` are ignored. After 150 ms without input the run is suspended.
+`steer` is -1 (right) to 1 (left), the pedals are 0 to 1, `gear` is `F` or `R`. `keys` names what comes from keys, not from an axis: `s` steering, `t` throttle, `b` brake. Only that follows the `keyboard` settings; without `keys`, nothing does. The newest input counts; a key pressed and released between two ticks still counts for one tick. Only changes count as pressed: send each one at once, and repeat what is held at least every 100 ms. A repeat never makes a press longer. Inputs of an old attempt or with an old `seq` are ignored. After 150 ms without input the run is suspended, on a deployed game after 400 ms (`car-game serve --patience`).
 
 `{"type": "start"}`, `{"type": "restart", "key": "r1"}`, `{"type": "suspend", "reason": "focus"}`, `{"type": "resume"}`, `{"type": "leave"}`. The same `key` twice is one restart.
 
@@ -49,7 +51,7 @@ From the service:
   | `zones` | `[[from, to, "go"], …]`: what to do on the next 30 m of the line, from the speed the car has |
   | `corner` | the next one: `distance`, `side`, `kind` (`hairpin`, `tight`, `medium`, `fast`), `speed`; or `null` |
   | `ai_pedal` | what the AI does with the pedals, while it has them |
-- `event`, in order: `split`, `lap`, `invalid` (`off_track`, `missed_checkpoint`, `suspended`), `suspended`, `held`, `resumed`, `end` (`finished`, `wall`, `fault`).
+- `event`, in order: `split`, `lap`, `invalid` (`off_track`, `missed_checkpoint`, `suspended`), `suspended`, `held`, `resumed`, `end` (`finished`, `wall`, `fault`), `died` (the simulation has stopped, `reason` is a sentence for the player).
 - `restarted` with the new attempt id, and `saved` with the replay id and whether the lap is a new personal best (`best`, and then `record` as in `/v1/best`).
 
 ## Recordings

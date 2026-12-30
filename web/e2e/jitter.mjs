@@ -5,12 +5,13 @@
 import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright-core";
+import { pageOf } from "./session.mjs";
 
 const text = (d) => ({ type: "string", default: d }), flag = { type: "boolean", default: false };
 const { positionals: [out = "jitter.json"], values: o } = parseArgs({ allowPositionals: true, options: {
   v: text("20"), lateral: text("4"), view: text("fixed"), track: text("MexicoCity"), seconds: text("28"), mode: text("race"), assist: text("off"), headless: flag, countdown: flag, url: text("http://127.0.0.1:8017") } });
 const browser = await chromium.launch({ channel: "chrome", headless: o.headless, args: ["--enable-gpu", "--use-angle=metal", "--mute-audio"] });
-const page = await browser.newPage({ viewport: { width: 1470, height: 840 }, deviceScaleFactor: 2 });
+const page = await pageOf(browser, o.url, { viewport: { width: 1470, height: 840 }, deviceScaleFactor: 2 });
 const problems = [];
 page.on("pageerror", (e) => problems.push(String(e)));
 page.on("console", (m) => m.type() === "error" && problems.push(m.text()));

@@ -7,6 +7,7 @@ import functools
 import hashlib
 import importlib.metadata
 import json
+import os
 import subprocess
 from dataclasses import dataclass
 
@@ -72,8 +73,10 @@ def at_pace(record_class: str, pace: float) -> str:
 def software() -> dict:
     """What can change a controller's lap in the last digits."""
     v = {p: importlib.metadata.version(p) for p in ("numpy", "scipy", "osqp", "numba", "gymkhana", *(["torch"] if backends()["policy"] == "sb3" else []))}
-    r = subprocess.run(["git", "-C", str(RACING), "rev-parse", "HEAD"], capture_output=True, text=True)
-    return dict(v, racing=r.stdout.strip() or "unknown")
+    racing = os.environ.get("CAR_GAME_RACING_VERSION")  # an image has no git: whoever builds it says which version is in it
+    if not racing:
+        racing = subprocess.run(["git", "-C", str(RACING), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    return dict(v, racing=racing or "unknown")
 
 
 def ghost_key(event: Event, spec: DriverSpec) -> str:
