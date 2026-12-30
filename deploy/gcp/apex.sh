@@ -2,7 +2,8 @@
 # The game on one Compute Engine VM. See docs/deployment.md.
 #   APEX_PROJECT=... APEX_BILLING=... deploy/gcp/apex.sh create     project, network, address, VM with its end date, budget. What exists stays as it is
 #   deploy/gcp/apex.sh password    sets the password. It is made here and stays here; the server gets its hash
-#   deploy/gcp/apex.sh deploy      builds and starts the current commit, which must be on GitHub
+#   deploy/gcp/apex.sh deploy      builds and starts the current commit, which must be on GitHub. Not while somebody plays, unless you add --now
+#   deploy/gcp/apex.sh back        starts the version that ran before, without a build. Also with --now
 #   deploy/gcp/apex.sh auto on     from now on, the VM brings itself to every version of main that has passed CI. auto off ends that
 #   deploy/gcp/apex.sh status | session [minutes] | export [folder] | ssh [command] | stop | start | cleanup
 set -euo pipefail
@@ -88,13 +89,24 @@ installed() { # Docker is there about a minute after the first start
 
 updater() { remote "sudo install -m 0755 /dev/stdin /srv/apex-rc/update.sh" <deploy/gcp/update.sh; }
 
-deploy() {
-  local commit
-  commit=$(git rev-parse "${1:-HEAD}")
+deploy() { # [commit] [--now]
+  local commit=HEAD now='' x
+  for x in "$@"; do case $x in --now) now=--now ;; *) commit=$x ;; esac; done
+  commit=$(git rev-parse "$commit")
   installed
   say "$commit at https://$(host)"
   updater
-  remote "sudo env APEX_HOST=$(host) APEX_REPOSITORY=$REPOSITORY /srv/apex-rc/update.sh $commit"
+  remote "sudo env APEX_HOST=$(host) APEX_REPOSITORY=$REPOSITORY /srv/apex-rc/update.sh $commit $now"
+  answers
+}
+
+back() { # [--now]
+  case ${1:-} in '' | --now) ;; *) die "back, or back --now" ;; esac
+  remote "sudo /srv/apex-rc/update.sh back ${1:-}"
+  answers
+}
+
+answers() {
   for _ in $(seq 60); do curl -fsS -m 5 "https://$(host)/v1/ready" 2>/dev/null && echo && return; sleep 2; done
   die "The containers run, but https://$(host) does not answer."
 }
@@ -142,11 +154,11 @@ cleanup() {
 what=${1:-}; [ $# -gt 0 ] && shift
 case $what in
   create) create ;;
-  password | deploy | auto | status | cleanup) ours; "$what" "$@" ;;
+  password | deploy | back | auto | status | cleanup) ours; "$what" "$@" ;;
   export) ours; export_ "$@" ;;
   session) ours; remote "sudo docker exec apex-rc-game-1 car-game session --minutes ${1:-120}" ;;
   ssh) ours; if [ $# -gt 0 ]; then remote "$*"; else g compute ssh "$NAME" --zone "$ZONE" --tunnel-through-iap; fi ;;
   stop) ours; g compute instances stop "$NAME" --zone "$ZONE" ;;
   start) ours; g compute instances start "$NAME" --zone "$ZONE"; stops ;;
-  *) sed -n '2,7s/^# \{0,1\}//p' "$0"; exit 1 ;;
+  *) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 1 ;;
 esac

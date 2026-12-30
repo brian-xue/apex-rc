@@ -189,19 +189,24 @@ def test_a_deployed_race_survives_a_short_silence(deployed, secret, monkeypatch)
     assert m["reason"] == "late" or 38 <= m["tick"] - silent_from <= 46
 
 
-def test_a_dead_simulation_ends_the_service(deployed):
-    """Whatever started it starts it again."""
+def test_everything_beside_the_service_dies(deployed):
+    """The service starts it again. The health check does not notice: it would have the container started anew, and end every other race."""
     port, p = deployed
-    for child in subprocess.run(["pgrep", "-P", str(p.pid)], capture_output=True, text=True).stdout.split():
+
+    def children():
+        return set(subprocess.run(["pgrep", "-P", str(p.pid)], capture_output=True, text=True).stdout.split())
+
+    before = children()
+    for child in before:
         os.kill(int(child), signal.SIGKILL)
-    for _ in range(50):
-        try:
-            if ask(port, "/v1/ready")[0] == 503:
-                break
-        except OSError:
-            break
+    seen = []
+    while not (seen and seen[-1]["ready"] and not all(z["ready"] for z in seen)):
+        code, _, body = ask(port, "/v1/ready")
+        assert code == 200
+        seen.append(json.loads(body))
+        assert len(seen) < 600, seen[-1]
         time.sleep(0.05)
-    p.wait(15)
+    assert p.poll() is None and not before & children()
 
 
 def test_serve_needs_a_password():

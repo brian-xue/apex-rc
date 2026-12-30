@@ -1,0 +1,301 @@
+"""What goes wrong in one part of the game stays there: the places with their simulations, the builder, the packer. With real processes that are really ended."""
+
+import asyncio
+import contextlib
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+import pytest
+import websockets
+from test_service import SHARED, live, loaded, order_from
+
+from tools.bot import Bot, http
+
+SERVICE = """
+import sys, uvicorn
+from backend.service import app, game, link
+for name, value in {settings!r}.items():
+    setattr(game, name, value)
+class Quick(link.Patience):  # as patient as the game, but a minute is a tenth of a second
+    def __init__(self, within_s, first_s, most_s, deaths=3):
+        super().__init__(within_s, first_s / 60, most_s / 60, deaths)
+link.Patience = game.Patience = Quick
+a = app.create(sessions={sessions})
+@a.get("/v1/test/processes")
+def processes():
+    g = a.state.game
+    pid = lambda p: p.link.process.pid if p.link else None
+    return dict(places=[pid(p) for p in g.places], builder=pid(g.builder), packer=pid(g.packer))
+a.router.routes.insert(0, a.router.routes.pop())
+uvicorn.run(a, host="127.0.0.1", port={port}, log_level="warning", ws_per_message_deflate=False)
+"""
+
+
+@contextlib.contextmanager
+def service(home, sessions=1, **settings):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    p = subprocess.Popen([sys.executable, "-c", SERVICE.format(settings=settings, sessions=sessions, port=port)], env=dict(os.environ, CAR_GAME_HOME=str(home), CAR_GAME_STALE_INPUT_MS="400"))
+    base = f"http://127.0.0.1:{port}"
+    try:
+        until(lambda: http(base, "/v1/ready")["ready"], 60)
+        yield base
+        assert p.poll() is None  # whatever has happened: the service itself never went away
+    finally:
+        p.terminate()
+        p.wait(20)
+
+
+def until(true, seconds=20.0):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        with contextlib.suppress(OSError):
+            if z := true():
+                return z
+        time.sleep(0.05)
+    raise AssertionError("this has not happened in time")
+
+
+@pytest.fixture(scope="module")
+def home(tmp_path_factory):
+    return tmp_path_factory.mktemp("home")
+
+
+@pytest.fixture(scope="module")
+def two(home):
+    """The game with two places. In production there is one."""
+    with service(home, sessions=2, PACKING_S=2.0) as base:
+        until(lambda: all(up(base)))
+        yield base
+
+
+def processes(base):
+    return http(base, "/v1/test/processes")
+
+
+def up(base):
+    return processes(base)["places"]
+
+
+def end(pid, how=signal.SIGKILL):
+    os.kill(pid, how)
+
+
+class Race:
+    """A race in a window of its own. ``at``: {tick: what to do then}. After ``ticks`` it turns into the wall, which is there after 300 and 400."""
+
+    def __init__(self, base, window, ticks=300, at=None, track="Austin"):
+        self.base, self.window, self.ticks, self.at, self.track = base, window, ticks, dict(at or {}), track
+        self.seen, self.events, self.doing, self.saved, self.closed = [], [], [], None, None
+
+    async def drive(self):
+        code, a = await asyncio.to_thread(order_from, self.base, self.window, track=self.track, mode="race", opponent=dict(level="normal"))
+        assert code == 200, a
+        s = await asyncio.to_thread(loaded, self.base, a["attempt"])
+        assert s["status"] == "ready", s
+        bot = Bot(await asyncio.to_thread(http, self.base, f"/v1/assets/courses/{s['course']}"))
+        self.attempt = a["attempt"]
+        async with live(self.base, self.attempt) as ws:
+            await ws.send('{"type":"start"}')
+            async with asyncio.timeout(60):
+                try:
+                    async for text in ws:
+                        m = json.loads(text)
+                        if m["type"] == "state":
+                            self.seen.append(m["tick"])
+                            if (do := self.at.pop(m["tick"], None)) or (do := next((self.at.pop(k) for k in sorted(self.at) if 0 <= k < m["tick"]), None)):
+                                self.doing.append(asyncio.create_task(asyncio.to_thread(do)))  # the driver goes on
+                            want = bot(m) if m["tick"] < self.ticks else dict(steer=1.0, throttle=0.5, brake=0, gear="F")
+                            await ws.send(json.dumps(dict(v=1, type="input", attempt=self.attempt, seq=len(self.seen), **want)))
+                        elif m["type"] == "saved":
+                            self.saved = m
+                            return self
+                        elif m["type"] == "event":
+                            self.events.append(m)
+                            if m["event"] in ("died", "suspended"):
+                                return self
+                except websockets.ConnectionClosed as e:
+                    self.closed = e
+        return self
+
+    def undisturbed(self):
+        """From the countdown to the wall, without a pause and without a missing state."""
+        assert [e["event"] for e in self.events if e["event"] in ("died", "suspended", "held")] == [], self.events
+        assert self.events[-1]["event"] == "end" and self.events[-1]["outcome"] == "wall"
+        assert self.saved["saved"], self.saved
+        assert self.seen == sorted(set(self.seen)) and (SHARED or len(self.seen) == self.seen[-1] - self.seen[0] + 1)
+        return True
+
+
+def driven(*races):
+    async def go():
+        await asyncio.gather(*(r.drive() for r in races))
+        await asyncio.gather(*(t for r in races for t in r.doing))
+
+    asyncio.run(go())
+    return races[0] if len(races) == 1 else races
+
+
+# ---------------------------------------------------------------- the helpers
+def test_a_race_goes_on_when_the_helpers_die(two):
+    before = processes(two)
+    r = driven(Race(two, "a", at={50: lambda: end(before["builder"]), 100: lambda: end(before["packer"]), 299: lambda: end(until(lambda: processes(two)["packer"]))}))
+    assert r.undisturbed()
+    after = until(lambda: (z := processes(two)) and all((z["builder"], z["packer"])) and z)
+    assert after["builder"] != before["builder"] and after["packer"] != before["packer"] and after["places"] == before["places"]
+    assert any(z["replay"] == r.saved["replay"] for z in http(two, "/v1/results")["results"])
+    assert download(two, r.saved["replay"])[:2] == b"PK"  # the lap is complete, and so is the new packer
+
+
+def download(base, replay):
+    import urllib.request
+
+    with urllib.request.urlopen(f"{base}/v1/results/{replay}/telemetry", timeout=30) as f:
+        return f.read()
+
+
+def test_a_packer_that_hangs_costs_no_lap(two):
+    r = driven(Race(two, "a", at={200: lambda: end(processes(two)["packer"], signal.SIGSTOP)}))
+    assert r.undisturbed()
+    until(lambda: processes(two)["packer"])
+    assert download(two, r.saved["replay"])[:2] == b"PK"
+
+
+def test_an_order_does_not_need_the_builder(two):
+    """It dies while it works on a course that nobody has loaded yet. The simulation then does it all itself, and a second race is not disturbed."""
+    def order():
+        code, a = order_from(two, "b", track="Spielberg", mode="race", opponent=dict(level="easy"))
+        assert code == 200
+        time.sleep(0.1)
+        end(processes(two)["builder"])
+        answers.append(loaded(two, a["attempt"]))
+
+    answers, r = [], Race(two, "a", ticks=400)
+
+    async def go():
+        t = asyncio.create_task(r.drive())
+        while not r.seen:
+            await asyncio.sleep(0.05)
+        await asyncio.to_thread(order)
+        await t
+
+    asyncio.run(go())
+    assert answers[0]["status"] == "ready" and answers[0]["ghost"], answers
+    assert r.undisturbed()
+
+
+# ---------------------------------------------------------------- the simulations
+def test_two_races_at_once_and_one_simulation_dies(two):
+    refused, before = [], up(two)
+    a, b = driven(Race(two, "a", ticks=400, at={20: lambda: refused.append(order_from(two, "c", mode="practice")), 200: lambda: end(before[0])}), Race(two, "b", ticks=400))
+    assert refused[0][0] == 409 and "another window" in refused[0][1]["detail"]
+    dead, alive = (a, b) if a.events[-1]["event"] == "died" else (b, a)
+    assert dead.events[-1]["event"] == "died" and "started again" in dead.events[-1]["reason"], dead.events
+    assert alive.undisturbed()
+    after = until(lambda: all(z := up(two)) and z)
+    assert after[0] != before[0] and after[1] == before[1]
+    assert driven(Race(two, "c")).undisturbed()
+
+
+def test_a_simulation_that_keeps_dying_is_left_alone(home):
+    with service(home, STARTING_S=20.0) as base:
+        for _ in range(2):
+            end(until(lambda: up(base)[0]))
+            until(lambda: http(base, "/v1/ready")["ready"] is False)
+            code, a = order_from(base, "a")  # waits for the new one
+            assert code == 200 and loaded(base, a["attempt"])["status"] == "ready", a
+        end(up(base)[0])
+        until(lambda: up(base)[0] is None)
+        code, a = order_from(base, "a")
+        assert code == 503 and "left alone" in a["detail"], a
+        assert http(base, "/v1/ready")["ready"] is False  # with status 200: a container that is told to be ill would be started anew
+        assert http(base, "/v1/catalog")["tracks"] and "results" in http(base, "/v1/results") and "best" in http(base, "/v1/best?track=Austin")
+        until(lambda: http(base, "/v1/ready")["ready"], 30)  # the next try, by itself
+        assert driven(Race(base, "a")).undisturbed()
+
+
+# ---------------------------------------------------------------- pauses and updates
+def test_only_a_race_that_stands_still_gives_way(home):
+    """With ten minutes shortened to one and a half seconds."""
+    async def go():
+        a = Race(base, "a", ticks=10**6, at={300: lambda: refused.append(order_from(base, "b", mode="practice"))})
+        t = asyncio.create_task(a.drive())
+        while not refused:
+            await asyncio.sleep(0.05)
+        t.cancel()  # the page is gone, for all the service knows. Now one that stays:
+        await asyncio.sleep(0.3)
+        code, z = await asyncio.to_thread(order_from, base, "a", mode="practice")
+        assert code == 200 and (await asyncio.to_thread(loaded, base, z["attempt"]))["status"] == "ready"
+        async with live(base, z["attempt"]) as ws:
+            await ws.send('{"type":"start"}')
+            while json.loads(await ws.recv()).get("event") != "suspended":
+                pass
+            assert (await asyncio.to_thread(http, base, "/v1/ready"))["playing"]
+            await asyncio.sleep(1.6)
+            assert not (await asyncio.to_thread(http, base, "/v1/ready"))["playing"]  # an update need not wait for it
+            await ws.send('{"type":"resume"}')  # nobody wanted the place: the player simply goes on
+            while json.loads(await ws.recv())["type"] != "state":
+                pass
+            assert (await asyncio.to_thread(http, base, "/v1/ready"))["playing"]
+            await asyncio.sleep(2.2)
+            code, _ = await asyncio.to_thread(order_from, base, "b", mode="practice")
+            assert code == 200
+            with pytest.raises(websockets.ConnectionClosed) as e:
+                while True:
+                    await ws.recv()
+            assert e.value.rcvd.code == 4408 and "ten minutes" in e.value.rcvd.reason
+
+    refused = []
+    with service(home, PAUSED_S=1.5) as base:
+        asyncio.run(go())
+    assert refused[0][0] == 409  # it had been driven for much longer than that
+
+
+def note(home, **what):
+    (home / "update.json").write_text(json.dumps(what))
+
+
+def test_an_update_that_has_waited_for_long_lets_nobody_begin(home, two):
+    now = time.time()
+    try:
+        note(home, since=now - 1700, until=now + 60)
+        code, a = order_from(two, "a")
+        assert code == 200 and loaded(two, a["attempt"])["status"] == "ready"  # not that long yet
+
+        async def go():
+            async with live(two, a["attempt"]) as ws:
+                note(home, since=now - 1900, until=now + 60)
+                code, z = await asyncio.to_thread(order_from, two, "b")
+                assert code == 503 and "new version" in z["detail"]
+                for key in ("k1", "k2"):  # who has a race open can go on with it
+                    await ws.send(json.dumps(dict(type="restart", key=key)))
+                    while (m := json.loads(await ws.recv()))["type"] != "restarted":
+                        pass
+                return m["attempt"]
+
+        assert asyncio.run(go()) == f"{a['attempt']}.2"
+        for others in (dict(since=now - 9000, until=now - 1), dict(since=now, until=now + 60), dict(until=1), dict(since="soon", until=now + 60)):
+            note(home, **others)
+            assert order_from(two, "b")[0] == 200, others  # an old note, or a broken one, locks nobody out
+        note(home, since=now, until=now + 60, closed=True)
+        assert order_from(two, "b")[0] == 503
+    finally:
+        (home / "update.json").unlink()
+
+
+# ---------------------------------------------------------------- without a service
+def test_patience():
+    from backend.service.link import Patience
+
+    p = Patience(within_s=300, first_s=300, most_s=3600)
+    assert [p.after_death(t) for t in (0, 200, 400)] == [0, 0, 0]  # never three within five minutes
+    assert p.after_death(450) == 300  # the third since 200
+    assert p.after_death(760) == 600  # it was back at 750
+    assert [p.after_death(t) for t in (1400, 2700, 5200, 9000)] == [1200, 2400, 3600, 3600]
+    assert p.after_death(9000 + 3600 + 301) == 0  # it has held out

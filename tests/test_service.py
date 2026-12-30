@@ -231,7 +231,7 @@ def test_the_best_is_found_behind_hundreds_of_later_laps(base, home, monkeypatch
 
 
 def test_a_question_about_records_does_not_disturb_a_race(base, home, monkeypatch):
-    """Another page asks for a best on a track that has to be loaded first. That takes a second, so it waits until nobody drives."""
+    """Another page asks for a best on a track that has to be loaded first. That takes a second, and the answer comes while the race goes on."""
     monkeypatch.setenv("CAR_GAME_HOME", str(home))
     here = Store()
     lap(here, "z", 60.0, cls="unknown", track="Zandvoort")
@@ -245,13 +245,14 @@ def test_a_question_about_records_does_not_disturb_a_race(base, home, monkeypatc
                 async for text in ws:
                     m = json.loads(text)
                     if m["type"] == "event" and m["event"] == "suspended":
+                        assert asked.done()
                         return s, ticks, m, asked, await asked
                     if m["type"] == "state" and m["phase"] in ("countdown", "driving"):
                         at = m["attempt"]
                         ticks.append(m["tick"])
                         if len(ticks) == 5:
                             asked = asyncio.create_task(asyncio.to_thread(http, base, "/v1/best?track=Zandvoort"))
-                        if m["tick"] < 60:
+                        if m["tick"] < 60 or not asked.done():
                             await ws.send(json.dumps(dict(type="input", attempt=at, seq=len(ticks), steer=0, throttle=0, brake=0, gear="F")))
 
     _, ticks, end, _, answer = asyncio.run(go())
@@ -459,7 +460,7 @@ def test_of_two_orders_at_once_one_wins(base, windows):
 
 def test_what_nobody_waits_for_is_given_up(base, windows):
     """A window that was closed while it loaded, one that lost its connection, and a race that is only watched."""
-    from backend.service.app import LOADING_S
+    from backend.service.game import LOADING_S
 
     assert order_from(base, "closed")[0] == 200
     t, codes = time.monotonic(), []

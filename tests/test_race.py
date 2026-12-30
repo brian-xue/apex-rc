@@ -2,8 +2,12 @@
 
 import contextlib
 import io
+import json
 import math
+import os
 import sqlite3
+import subprocess
+import sys
 import tarfile
 import threading
 import types
@@ -423,3 +427,64 @@ def test_a_backup_that_cannot_be_consistent_is_none(here, tmp_path, monkeypatch,
     assert here.remove(a)
     backup.write(out := io.BytesIO())
     assert unpacked(out, tmp_path / "again") == set()
+
+
+# ---------------------------------------------------------------- what the builder has made
+AFRESH = """
+import json, pathlib, sys, time
+from backend.simulation import worker
+worker.first_steps()
+r = worker.Race(json.loads(sys.argv[1]), lambda m: None, pathlib.Path(sys.argv[2]))
+r.start(worker.COUNTDOWN_S)
+took = []
+while r.k < 100:
+    t = time.perf_counter()
+    r.tick()
+    took.append(time.perf_counter() - t)
+    r.input(dict(attempt=r.id, seq=len(took), steer=0.2, throttle=0.5, brake=0, gear="F"))
+print(json.dumps(dict(states=[list(map(float, z)) for z in r.attempt.recording.table], countdown=max(took[:300]), first=max(took[300:310]))))
+"""
+
+
+@pytest.mark.parametrize("handling", ["simulation", "simcade"])
+def test_a_new_process_with_a_course_from_the_builder(handling, tmp_path):
+    """It drives exactly the same, and none of its first ticks takes long: compiled code that is loaded after GO would pause the race."""
+    from backend.race import builder
+    from backend.simulation import worker
+
+    order = dict(attempt="p", mode="practice", track="Austin", direction="forward", grip=0.9, handling=handling, power=0.5, opponent={})
+    f = builder.build(order, tmp_path, lambda text: None)
+    p = subprocess.run([sys.executable, "-c", AFRESH, json.dumps(order), str(f)], capture_output=True, text=True, check=True)
+    there = json.loads(p.stdout)
+    r = worker.Race(order, lambda m: None)  # with a course of its own
+    r.start(worker.COUNTDOWN_S)
+    for k in range(400):
+        r.tick()
+        r.input(dict(attempt=r.id, seq=k + 1, steer=0.2, throttle=0.5, brake=0, gear="F"))
+    assert np.array_equal(np.array(there["states"]), r.attempt.recording.table)
+    assert there["first"] < (0.05 if os.environ.get("CI") else 0.01), there["first"]
+
+
+def test_a_course_from_the_builder_that_is_gone_or_damaged(tmp_path):
+    from backend.race import prepared
+
+    f = prepared.put(Event("Austin"), tmp_path)
+    assert f.stat().st_size > 1e6 and prepared.put(Event("Austin"), tmp_path) == f
+    f.write_bytes(f.read_bytes()[:1000])
+    prepared.take(f)  # says nothing: the simulation works it out itself
+    prepared.take(tmp_path / "gone")
+
+
+def test_remembered():
+    from backend.remember import remembered
+
+    asked = []
+
+    @remembered(2)
+    def f(a, b=1):
+        asked.append((a, b))
+        return a + b
+
+    assert [f(1), f(1, 1), f(a=1, b=1), f(2), f(1)] == [2, 2, 2, 3, 2] and asked == [(1, 1), (2, 1)]
+    f.give(50, 5)
+    assert f(5) == 50 and f.knows(5, b=1) and not f.knows(2)  # the one that nobody has asked for the longest is gone

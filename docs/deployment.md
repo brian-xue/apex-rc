@@ -4,6 +4,8 @@ The simulation runs on one Compute Engine VM, the browser draws, exactly as on y
 
 ```
 browser ── HTTPS, WebSocket ──> Caddy (ports 80, 443) ──> car-game serve (no port to the outside) ──> simulation, 100 Hz
+                                                                    ├── builder: courses and ghosts, with the time that is left
+                                                                    ├── packer: writes laps, makes downloads
                                                                     └── /srv/apex-rc/data: database, replays, ghosts, courses
 ```
 
@@ -29,12 +31,13 @@ Makes a random password in `~/.config/apex-rc/password` and gives its hash to th
 deploy/gcp/apex.sh deploy
 ```
 
-Builds the current commit on the VM and starts it. Run it again for every update; laps stay. The game is at `https://<address with dashes>.sslip.io`, a free name that leads to the address in it. For a domain of your own, point it at the address and set `APEX_HOST`.
+Builds the current commit on the VM and starts it. Run it again for every update; laps stay. While somebody plays it does nothing, unless you add `--now`, which ends their race. The game is at `https://<address with dashes>.sslip.io`, a free name that leads to the address in it. For a domain of your own, point it at the address and set `APEX_HOST`.
 
 | Later | |
 | --- | --- |
 | `apex.sh status` | address, end date, health, memory, disk |
 | `apex.sh export` | all laps in one file, see [below](#before-the-end) |
+| `apex.sh back` | the version that ran before, see [the way back](#the-way-back) |
 | `apex.sh stop`, `apex.sh start` | the VM costs nothing while it is stopped, disk and address cost [the same as before](#what-still-costs-money-then). The address stays the same |
 | `apex.sh ssh "sudo docker logs --tail 100 apex-rc-game-1"` | what the game says |
 | `apex.sh cleanup` | deletes everything that costs money, after you have typed the project's name |
@@ -47,11 +50,23 @@ deploy/gcp/apex.sh auto on      # auto off ends it
 
 From then on, whatever is merged into `main` is played a few minutes after its CI run has passed. Every five minutes the VM asks GitHub for the newest commit on `main` with a passed run, builds it, and starts it once nobody plays. GitHub gets no key to Google Cloud, and nothing new is open to the outside.
 
-- A race is not interrupted: the update waits as long as a page has one open, also paused or at its result. `apex.sh deploy` does not wait. Somebody in the menu notices nothing but a few seconds without an answer. While the VM builds, a race that starts then may stutter.
+- **A race that is being driven is never interrupted.** The update is built and started only while nobody has a race open or is loading one. If somebody begins while the VM builds, the build stops, and the next try goes on from what is done. Somebody in the menu notices nothing but a few seconds without an answer.
+- **A forgotten race does not hold it up.** One that has stood still for 10 minutes, paused or at its result, counts as left.
+- **It does not wait forever.** After 30 minutes nobody can begin a new race until the update is in. Whoever has one open can finish it, and retry. The page says why. An update that cannot be built, or a script that ends too early, locks nobody out for more than 15 minutes.
 - If the new version does not come up, the one before comes back. Every version gets one turn: one that failed is not tried again, and neither is one that you have replaced with `apex.sh deploy`, until something newer passes.
 - What it did: `apex.sh ssh "sudo journalctl -u apex-rc-update"`.
 
-With this, whoever can push to `main` decides what runs on the VM. The VM still cannot act on Google Cloud, and its end date stays.
+### The way back
+
+```bash
+deploy/gcp/apex.sh back         # --now also ends a race
+```
+
+Starts the version that ran before this one. Its image is still on the VM, so nothing is built, and it takes as long as a restart. Doing it twice brings the newer one back. The automatic update leaves what you have replaced alone, but the next version of `main` that passes CI comes as usual. To prevent that, use `apex.sh auto off` as well.
+
+Laps stay in both directions as long as the database has the same version (`SCHEMA` in `backend/records/store.py`). If the previous image is gone, `apex.sh deploy <commit>` builds it again.
+
+With automatic updates, whoever can push to `main` decides what runs on the VM. The VM still cannot act on Google Cloud, and its end date stays.
 
 ## Who gets in
 
@@ -68,7 +83,9 @@ The game listens on port 8017 inside a network that only Caddy shares and that h
 
 ## When something fails
 
-- A process that ends is started again by Docker, also after the VM restarts. If only the simulation has died, the service ends, too, for this reason. That takes a few seconds, and the page says so.
+- If a simulation dies, only its own race is over. The service starts it again, and the page says so. After three deaths within five minutes it is left alone for five minutes, then for twice as long each time, up to an hour. Menu and records work all the time.
+- If the builder dies, the simulation makes course and ghost itself. If the packer dies, it gets the lap again, or the service writes it. No race notices, and no lap is lost.
+- A service that ends is started again by Docker, also after the VM restarts.
 - A container that hangs is restarted by a timer (`apex-rc-watch`). With a frozen service, the game was back after 64 s; it can take up to two minutes.
 - If Google's hardware fails, the VM starts again on another machine. For maintenance it is moved while it runs, which can pause a race for a moment.
 - Logs are kept to 50 MB per container and 200 MB for the system.

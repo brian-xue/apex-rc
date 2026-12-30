@@ -59,8 +59,8 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check backend tests tools
       - run: uv run car-game setup --no-client
-      - run: uv run pytest --ignore tests/test_service.py
-      - run: uv run pytest tests/test_service.py -n 0 # in real time: nothing else may run beside it
+      - run: uv run pytest --ignore tests/test_service.py --ignore tests/test_places.py
+      - run: uv run pytest tests/test_service.py tests/test_places.py -n 0 # in real time: nothing else may run beside it
       - name: The same laps with PyTorch, the way back
         run: |
           uv run --group reference car-game setup --reference --no-client --track Spielberg
@@ -100,7 +100,7 @@ jobs:
   deployment:
     name: Deployment on Linux
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - *checkout
       - name: Build and start it as on a server
@@ -125,15 +125,11 @@ jobs:
           for i in $(seq 60); do at "${mine[@]}" "https://localhost/v1/attempts/$id"; [ "$(jq -r .status "$RUNNER_TEMP/answer")" = preparing ] || break; sleep 1; done
           jq -e '.status == "ready" and .ghost_meta.valid' "$RUNNER_TEMP/answer"
           docker exec apex-rc-game-1 car-game backup | tar -tz | grep -q records.sqlite
-      - name: Update it as the server does, and come back from a version that does not start
+      - name: The builder takes only the time that nobody else wants, also without any rights
+        run: docker exec apex-rc-game-1 python -c "import os; print(sorted(p for p in map(int, filter(str.isdigit, os.listdir('/proc'))) if os.sched_getscheduler(p) == os.SCHED_IDLE)[0])"
+      - name: Update it as the server does, go back, and never disturb a race
         run: |
-          export APEX_ROOT="$RUNNER_TEMP" APEX_REPOSITORY="file://$GITHUB_WORKSPACE" APEX_HOST=localhost
           git config uploadpack.allowFilter true && git fetch -q --unshallow # to be cloned from, like GitHub
-          good=$(git rev-parse HEAD)
-          sed -i 's/^CMD .*/CMD ["false"]/' deploy/Dockerfile
-          git -c user.name=ci -c user.email=ci@localhost commit -qam "Does not start"
-          deploy/gcp/update.sh "$good"
-          if deploy/gcp/update.sh "$(git rev-parse HEAD)"; then exit 1; fi
-          docker ps --filter health=healthy --format '{{.Image}}' | grep -x "apex-rc:${good:0:12}"
+          APEX_ROOT="$RUNNER_TEMP" APEX_REPOSITORY="file://$GITHUB_WORKSPACE" APEX_HOST=localhost deploy/gcp/test_update.sh
       - if: failure()
         run: docker compose -f deploy/compose.yaml logs --tail 100
