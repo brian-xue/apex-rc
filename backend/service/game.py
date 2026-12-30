@@ -6,17 +6,21 @@ import asyncio
 import gc
 import json
 import os
+import pathlib
 import secrets
+import shutil
 import signal
+import tempfile
 
 import numpy as np
 from fastapi import HTTPException, WebSocket
 
 from ..backends import check
+from ..race import builder
 from ..records import packer
 from ..records.store import Store, described, write_recording
 from ..simulation import worker
-from .link import Helper, Link, Lost
+from .link import Helper, Link, Lost, Refused
 from .orders import Assist, Order
 
 LOADING_S, OPENING_S = 3.0, 10.0  # a page asks for the race it has ordered many times a second, or once if it is hidden. Then it loads course and ghost, and connects
@@ -40,9 +44,12 @@ class Game:
         self.store = Store()
         check()  # what is wrong here would only end the new process, and nobody would hear why
         self.link = Link(worker.main, self.heard, "simulation")
+        self.shelf = pathlib.Path(tempfile.mkdtemp(prefix="car-game-"))  # courses on their way from the builder to a simulation
+        self.builder = Helper(builder.main, "builder", self.told)
         self.packer = Helper(packer.main, "packer")
+        self.preparing: asyncio.Task | None = None
         self.saving: set[asyncio.Task] = set()
-        self.classes: dict[tuple, asyncio.Future] = {}  # conditions -> their record class, as the simulation works it out
+        self.classes: dict[tuple, str | None] = {}  # conditions -> their record class, as the builder works it out
 
     async def best(self, order: Order) -> dict | None:
         """The fastest lap that a lap driven now would be ranked against, however long ago it was. Older versions of the physics or the course have other classes."""
@@ -51,13 +58,13 @@ class Game:
         await asyncio.gather(*self.saving, return_exceptions=True)  # the lap that has just ended counts, too
         if not self.store.any_best(*where[:5]):
             return None
-        if (f := self.classes.get(where)) is None:
-            f = self.classes[where] = asyncio.get_running_loop().create_future()
-            self.link.send("class", where)
-        try:
-            mine = await asyncio.wait_for(asyncio.shield(f), 20)
-        except TimeoutError as e:
-            raise HTTPException(503, "The simulation is busy with a race.") from e
+        if where not in self.classes:
+            try:
+                async with asyncio.timeout(20):
+                    self.classes[where] = await self.builder.ask("record_class", *where)
+            except (Lost, TimeoutError) as e:
+                raise HTTPException(503, "The game is busy with another ghost. Try again in a moment.") from e
+        mine = self.classes[where]
         return self.store.best(mine) if mine else None
 
     def taken(self, window: str | None) -> bool:
@@ -98,8 +105,22 @@ class Game:
         d["attempt"] = secrets.token_hex(4)
         self.order, self.status, self.window = d, dict(attempt=d["attempt"], status="preparing", text="Loading"), window
         self.keep()
-        self.link.send("prepare", d)
+        self.preparing = asyncio.create_task(self.build(d))
         return self.status
+
+    async def build(self, order: dict):
+        """Course and ghost come from the builder, then the simulation gets ready to race."""
+        try:
+            made = [await self.builder.ask("build", order, self.shelf)]
+        except Refused as e:
+            return self.heard(("failed", order["attempt"], str(e)))
+        except Lost:  # then the simulation does it, as it did before there was a builder
+            made = []
+        if self.order is order:  # else the page has thought again
+            self.link.send("prepare", order, *made)
+
+    def told(self, kind: str, *what):
+        self.heard((kind, *what))
 
     def heard(self, m: tuple):
         """A message from the simulation, in the event loop."""
@@ -118,9 +139,6 @@ class Game:
             self.status = dict(self.status, attempt=m[1])
             if self.player:
                 self.player.event(dict(v=1, type="restarted", attempt=m[1], key=m[2]))
-        elif kind == "class":
-            if (f := self.classes.get(m[1])) and not f.done():
-                f.set_result(m[2])
         elif kind == "ready":
             self.catalog = m[1]
             if not self.ready.is_set():  # nobody plays yet
@@ -135,9 +153,6 @@ class Game:
             self.status = dict(self.status, status="failed", text=m[2])
         elif kind == "died":
             self.dead = True
-            for f in self.classes.values():
-                if not f.done():
-                    f.set_result(None)
             text = "The simulation has stopped. " + ("It is being started again. Try again in a moment." if self.supervised else "Restart car-game.")
             self.status = dict(self.status, status="failed", text=text)
             if self.player:
@@ -174,6 +189,8 @@ class Game:
     def close(self):
         self.link.close()
         self.packer.close()
+        self.builder.close()
+        shutil.rmtree(self.shelf, ignore_errors=True)
         self.store.close()
 
 

@@ -7,6 +7,7 @@ those of the research project, including the walls it takes away in corners. Wha
 from __future__ import annotations
 
 import functools
+import gzip
 import hashlib
 import json
 from dataclasses import dataclass
@@ -19,7 +20,8 @@ from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
 from ..adapters.pilot import lines
-from ..paths import TRACKS
+from ..paths import TRACKS, asset, write_atomically
+from ..remember import remembered
 from ..simulation.surfaces import ASPHALT, CURB, GRASS, GRAVEL
 
 VERSION = "1"  # raise it when a gate, an edge or a surface could move
@@ -270,7 +272,7 @@ class Course:
             bounds=[*map(float, self.points.min(0)), *map(float, self.points.max(0))])
 
 
-@functools.lru_cache(maxsize=6)
+@remembered(6)
 def load(track: str, direction: str = "forward") -> Course:
     if track not in lines.tracks():
         raise ValueError(f"unknown track {track!r}")
@@ -279,3 +281,8 @@ def load(track: str, direction: str = "forward") -> Course:
     return Course(track, direction)
 
 
+def draw(c: Course):
+    """The picture for the client, once."""
+    f = asset("courses", c.picture)
+    if not f.is_file():
+        write_atomically(f, gzip.compress(json.dumps(c.drawing()).encode()))

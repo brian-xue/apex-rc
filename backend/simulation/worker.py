@@ -3,16 +3,16 @@
 One tick is always 10 ms of simulated time. The computer's clock only decides when it runs. If the computer falls behind by more than 100 ms,
 the run is suspended instead of skipping or stretching time.
 
-Messages are tuples ``(type, ...)`` on a pipe. In: prepare, start, input, restart, suspend, resume, leave, class, quit. Out: ready, status, prepared,
-failed, state (text for the client), event, result, class.
+Messages are tuples ``(type, ...)`` on a pipe. In: prepare, start, input, restart, suspend, resume, leave, quit. Out: ready, status, prepared,
+failed, state (text for the client), event, result.
 """
 
 from __future__ import annotations
 
 import gc
-import gzip
 import json
 import os
+import pathlib
 import traceback
 from collections import deque
 from time import perf_counter
@@ -27,11 +27,12 @@ STALE_INPUT_S = float(os.environ.get("CAR_GAME_STALE_INPUT_MS") or STALE_INPUT_S
 class Race:
     """An event that is loaded, and the attempts at it."""
 
-    def __init__(self, order: dict, send):
+    def __init__(self, order: dict, send, prepared: pathlib.Path | None = None):
+        """``prepared``: the course, as the builder has worked it out. The same comes out without it, only later."""
         from ..adapters.pilot import lines
-        from ..adapters.pilot.drivers import DriverSpec
-        from ..paths import asset, write_atomically
-        from ..race import course, ghosts, levels
+        from ..paths import asset
+        from ..race import course, ghosts
+        from ..race import prepared as shelf
         from ..race.attempt import Attempt
         from ..race.event import Event
         from ..race.recording import ArrivalTimes, unpack
@@ -43,14 +44,13 @@ class Race:
         self.base, self.id, self.n, self.last_key = order["attempt"], order["attempt"], 0, None
         e = self.event = Event(order["track"], order["direction"], order["grip"])
         send(("status", self.id, "Loading the course"))
+        if prepared:
+            shelf.take(prepared)
         c = self.course = course.load(e.track, e.direction)
-        f = asset("courses", c.picture)
-        if not f.is_file():
-            write_atomically(f, gzip.compress(json.dumps(c.drawing()).encode()))
+        course.draw(c)
         self.ghost_id, self.ghost, table = None, None, None
         o = order.get("opponent") or {}
-        if "level" in o or "driver" in o:
-            spec = levels.driver_of(e.track, e.direction, e.grip, o["level"]) if "level" in o else DriverSpec(**o["driver"])
+        if spec := ghosts.driver_of(e, o):
             send(("status", self.id, f"{spec.label} is driving its lap"))
             self.ghost_id, table, self.ghost = ghosts.obtain(e, spec)
             if "level" in o:
@@ -244,16 +244,16 @@ class Race:
             self.tell(e)
 
 
-def record_class(track: str, direction: str, grip: float, handling: str, mode: str, pace: float) -> str | None:
-    """Where a lap driven now, under these conditions, would be ranked. It takes a second or two when the track has not been loaded yet."""
-    from ..assist.assistant import OFF, Help
-    from ..race.event import Event
+def first_steps():
+    """The first tick of a process loads compiled code, which takes a third of a second or more. Working out a course does that on the way. A course from the builder
+    does not, and the race would be paused right after GO: so a car takes a few steps before this process says that it is ready."""
+    from .vehicle import Vehicle
 
-    try:
-        return Event(track, direction, grip).record_class(handling, Help(mode, pace).identity() if mode != OFF else None)
-    except Exception:  # noqa: BLE001 - a track that is not installed, for example: nobody can race there either
-        traceback.print_exc()
-        return None
+    for speed in (0.0, 6.0):  # near a standstill, and as in ordinary driving
+        car = Vehicle()
+        car.reset((0.0, 0.0, 0.0, speed, 0.0, 0.0, 0.0))
+        for _ in range(3):
+            car.step(0.05, 1.0)
 
 
 def main(pipe):
@@ -262,12 +262,12 @@ def main(pipe):
 
     warnings.filterwarnings("ignore")
     race: Race | None = None
-    asked: deque[tuple] = deque()  # record classes somebody wants to know. A race that is being driven goes first
     try:
         from ..adapters.pilot.drivers import warm_up
         from .catalog import catalog
 
         warm_up()
+        first_steps()
         pipe.send(("ready", catalog()))
         while True:
             due = race.due if race else None
@@ -280,15 +280,12 @@ def main(pipe):
                     return
                 if kind == "leave" and race and race.base != m[1]:
                     continue  # another race has been prepared since
-                if kind == "class":
-                    asked.append(m[1])
-                    continue
                 if kind in ("prepare", "leave") and race:
                     race.put_away()
                 if kind == "prepare":
                     race = None
                     try:
-                        race = Race(m[1], pipe.send)
+                        race = Race(m[1], pipe.send, *m[2:])
                         gc.collect()
                         gc.freeze()  # the course and the libraries stay: keep the collector short during the race
                         pipe.send(("prepared", dict(race.described(), guide=race.guide())))
@@ -314,7 +311,5 @@ def main(pipe):
                     race = None
             if race:
                 race.turn()
-            while asked and not (race and race.due is not None):
-                pipe.send(("class", asked[0], record_class(*asked.popleft())))
     except (EOFError, BrokenPipeError, KeyboardInterrupt):
         pass

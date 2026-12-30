@@ -8,7 +8,7 @@ import numpy as np
 
 from ..adapters.pilot.drivers import Driver, DriverSpec, PilotDriver
 from ..paths import asset, write_atomically
-from . import course
+from . import course, levels
 from .attempt import Attempt
 from .event import Event, ghost_key, software
 from .recording import pack, unpack
@@ -32,6 +32,13 @@ def drive(event: Event, driver: Driver, limit_s: float) -> Attempt:
         if a.outcome is None and (a.t - since > STUCK_S or a.t > limit_s):
             a.give_up()
     return a
+
+
+def driver_of(event: Event, opponent: dict) -> DriverSpec | None:
+    """The AI that an order asks for. None: nobody, or a lap that a person has driven."""
+    if "level" in opponent:
+        return levels.driver_of(event.track, event.direction, event.grip, opponent["level"])
+    return DriverSpec(**opponent["driver"]) if "driver" in opponent else None
 
 
 def obtain(event: Event, spec: DriverSpec) -> tuple[str, np.ndarray, dict]:

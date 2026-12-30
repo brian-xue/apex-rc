@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import csv
-import functools
 from dataclasses import dataclass
 from types import SimpleNamespace
 
@@ -15,6 +14,7 @@ from pilot.session import setup as _setup
 from pilot.trim import nearest_trim_state
 
 from ...paths import MAPS, RACING
+from ...remember import remembered
 
 DIRECTIONS = _setup.DIRECTIONS
 START_PLAN = dict(v_cap=8.4, a_acc=4.0, a_dec=4.0, a_lat_cap=4.93906)  # Phase I: the start is the same for every opponent
@@ -38,7 +38,7 @@ def _config(track: str, direction: str, line: str, plan: dict) -> dict:
     return {**cfg, "speed_plan": {**cfg["speed_plan"], **plan}, "start": dict(beyond_grip="nearest")}
 
 
-@functools.lru_cache(maxsize=12)
+@remembered(12)
 def track_of(track: str, direction: str, line: str = "L0") -> Track:
     """Line, legal region and walls. About 0.6 s the first time."""
     if not installed(track):
@@ -65,7 +65,7 @@ class Start:
     accel: float
 
 
-@functools.lru_cache(maxsize=64)
+@remembered(64)
 def start_state(track: str, direction: str, grip: float) -> Start:
     t = track_of(track, direction, "L0")
     s = _setup.starts_of(_setup.Setup(track=track, direction=direction, line="L0", plan="v8.4_a4_b4", controller="slip-mpc"), t)[0]
