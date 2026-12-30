@@ -35,7 +35,7 @@ What is meant for the server, as it would run there: the checks, then three race
 
 The third one was slower than intended. The second one is the warning: with one race it was as fast as the server. It is a very fast computer of which 79 % was taken away, in small slices. The server is not slowed like that, so this does not say that it will fail there, but it does say that the speed of one race promises nothing.
 
-Together with the comparison below, 25 races with ghosts were driven on 13 computers. All 12 races in which a tick took up to 2.0 ms were within the limits, and all 13 with 2.4 ms or more were not.
+Together with the comparison below, 25 races with ghosts were driven on 13 computers. All 12 races in which a tick took up to 2.0 ms were within the limits, and all 13 with 2.4 ms or more were not. Nine of these computers were about as fast as the server with one race. Seven of them had room for two, and two did not.
 
 ## What the other player does
 
