@@ -31,7 +31,7 @@ def base(home):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    env = dict(os.environ, CAR_GAME_HOME=str(home))
+    env = dict(os.environ, CAR_GAME_HOME=str(home), CAR_GAME_SESSIONS="1")  # one place, so that a second window gets none. Two are in test_places.py
     p = subprocess.Popen([sys.executable, "-m", "backend.service.cli", "play", "--api-only", "--no-browser", "--port", str(port)], env=env)
     url = f"http://127.0.0.1:{port}"
     try:
