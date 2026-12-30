@@ -372,6 +372,7 @@ def test_a_second_window_does_not_touch_a_race(base, windows):
 
     async def ask():
         orders = (dict(), dict(mode="race", opponent=dict(level="easy")), dict(mode="watch", opponent=dict(level="easy")), dict(mode="personal"))
+        assert http(base, "/v1/ready") == {"ready": True, "playing": True}  # an update would wait
         answers.extend(await asyncio.gather(*(asyncio.to_thread(order_from, base, w, track="Spielberg", **o) for o in orders for w in ("second", None))))
 
     async def go():

@@ -278,9 +278,10 @@ def create() -> FastAPI:
         return app.state.game
 
     @app.get("/v1/ready")
-    async def ready():
+    async def ready(request: Request):
         up = game().ready.is_set() and not game().dead
-        return JSONResponse(dict(ready=up), 200 if up or not deployed else 503)
+        inside = dict(playing=game().taken(None)) if local(request.headers.get("host")) else {}  # for an update, which waits until nobody plays
+        return JSONResponse(dict(ready=up, **inside), 200 if up or not deployed else 503)
 
     if deployed:
         page, one_at_a_time = LOGIN.read_text(), asyncio.Lock()

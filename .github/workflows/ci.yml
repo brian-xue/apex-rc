@@ -125,5 +125,15 @@ jobs:
           for i in $(seq 60); do at "${mine[@]}" "https://localhost/v1/attempts/$id"; [ "$(jq -r .status "$RUNNER_TEMP/answer")" = preparing ] || break; sleep 1; done
           jq -e '.status == "ready" and .ghost_meta.valid' "$RUNNER_TEMP/answer"
           docker exec apex-rc-game-1 car-game backup | tar -tz | grep -q records.sqlite
+      - name: Update it as the server does, and come back from a version that does not start
+        run: |
+          export APEX_ROOT="$RUNNER_TEMP" APEX_REPOSITORY="file://$GITHUB_WORKSPACE" APEX_HOST=localhost
+          git config uploadpack.allowFilter true && git fetch -q --unshallow # to be cloned from, like GitHub
+          good=$(git rev-parse HEAD)
+          sed -i 's/^CMD .*/CMD ["false"]/' deploy/Dockerfile
+          git -c user.name=ci -c user.email=ci@localhost commit -qam "Does not start"
+          deploy/gcp/update.sh "$good"
+          if deploy/gcp/update.sh "$(git rev-parse HEAD)"; then exit 1; fi
+          docker ps --filter health=healthy --format '{{.Image}}' | grep -x "apex-rc:${good:0:12}"
       - if: failure()
         run: docker compose -f deploy/compose.yaml logs --tail 100

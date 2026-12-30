@@ -39,6 +39,20 @@ Builds the current commit on the VM and starts it. Run it again for every update
 | `apex.sh ssh "sudo docker logs --tail 100 apex-rc-game-1"` | what the game says |
 | `apex.sh cleanup` | deletes everything that costs money, after you have typed the project's name |
 
+### Updates by themselves
+
+```bash
+deploy/gcp/apex.sh auto on      # auto off ends it
+```
+
+From then on, whatever is merged into `main` is played a few minutes after its CI run has passed. Every five minutes the VM asks GitHub for the newest commit on `main` with a passed run, builds it, and starts it once nobody plays. GitHub gets no key to Google Cloud, and nothing new is open to the outside.
+
+- A race is not interrupted: the update waits as long as a page has one open, also paused or at its result. `apex.sh deploy` does not wait. Somebody in the menu notices nothing but a few seconds without an answer. While the VM builds, a race that starts then may stutter.
+- If the new version does not come up, the one before comes back. Every version gets one turn: one that failed is not tried again, and neither is one that you have replaced with `apex.sh deploy`, until something newer passes.
+- What it did: `apex.sh ssh "sudo journalctl -u apex-rc-update"`.
+
+With this, whoever can push to `main` decides what runs on the VM. The VM still cannot act on Google Cloud, and its end date stays.
+
 ## Who gets in
 
 `car-game play` answers only this computer, as always. `car-game serve` is for servers and does not start without both settings:

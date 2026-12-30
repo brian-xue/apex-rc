@@ -3,6 +3,7 @@
 #   APEX_PROJECT=... APEX_BILLING=... deploy/gcp/apex.sh create     project, network, address, VM with its end date, budget. What exists stays as it is
 #   deploy/gcp/apex.sh password    sets the password. It is made here and stays here; the server gets its hash
 #   deploy/gcp/apex.sh deploy      builds and starts the current commit, which must be on GitHub
+#   deploy/gcp/apex.sh auto on     from now on, the VM brings itself to every version of main that has passed CI. auto off ends that
 #   deploy/gcp/apex.sh status | session [minutes] | export [folder] | ssh [command] | stop | start | cleanup
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -85,24 +86,24 @@ installed() { # Docker is there about a minute after the first start
   die "The VM is not ready. See: $0 ssh 'sudo journalctl -u google-startup-scripts'"
 }
 
+updater() { remote "sudo install -m 0755 /dev/stdin /srv/apex-rc/update.sh" <deploy/gcp/update.sh; }
+
 deploy() {
-  local commit racing
-  commit=$(git rev-parse "${1:-HEAD}") racing=$(git rev-parse "${1:-HEAD}:vendor/racing")
+  local commit
+  commit=$(git rev-parse "${1:-HEAD}")
   installed
   say "$commit at https://$(host)"
-  remote "set -eo pipefail
-    sudo test -f /srv/apex-rc/password || { echo 'No password yet: $0 password'; exit 1; }
-    sudo test -d /srv/apex-rc/source/.git || sudo git clone -q --filter=blob:none --no-checkout $REPOSITORY /srv/apex-rc/source
-    cd /srv/apex-rc/source
-    sudo git fetch -q --filter=blob:none origin $commit
-    sudo git checkout -q --detach $commit
-    sudo git submodule update -q --init --depth 1
-    printf 'APEX_HOST=%s\nAPEX_DATA=/srv/apex-rc/data\nAPEX_PASSWORD_FILE=/srv/apex-rc/password\nAPEX_VERSION=%s\nAPEX_RACING=%s\n' '$(host)' '$(echo "$commit" | cut -c1-12)' '$racing' | sudo tee deploy/.env >/dev/null
-    sudo docker compose -f deploy/compose.yaml build --quiet
-    sudo docker compose -f deploy/compose.yaml up -d --quiet-pull --wait --wait-timeout 180 2>&1 | tail -4
-    sudo docker image prune -af >/dev/null; sudo docker builder prune -f --filter until=240h >/dev/null"
+  updater
+  remote "sudo env APEX_HOST=$(host) APEX_REPOSITORY=$REPOSITORY /srv/apex-rc/update.sh $commit"
   for _ in $(seq 60); do curl -fsS -m 5 "https://$(host)/v1/ready" 2>/dev/null && echo && return; sleep 2; done
   die "The containers run, but https://$(host) does not answer."
+}
+
+auto() { # what it did: apex.sh ssh "sudo journalctl -u apex-rc-update"
+  case ${1:-} in on | off) ;; *) die "auto on, or auto off" ;; esac
+  installed
+  updater
+  remote "sudo /srv/apex-rc/update.sh $1"
 }
 
 status() {
@@ -141,11 +142,11 @@ cleanup() {
 what=${1:-}; [ $# -gt 0 ] && shift
 case $what in
   create) create ;;
-  password | deploy | status | cleanup) ours; "$what" "$@" ;;
+  password | deploy | auto | status | cleanup) ours; "$what" "$@" ;;
   export) ours; export_ "$@" ;;
   session) ours; remote "sudo docker exec apex-rc-game-1 car-game session --minutes ${1:-120}" ;;
   ssh) ours; if [ $# -gt 0 ]; then remote "$*"; else g compute ssh "$NAME" --zone "$ZONE" --tunnel-through-iap; fi ;;
   stop) ours; g compute instances stop "$NAME" --zone "$ZONE" ;;
   start) ours; g compute instances start "$NAME" --zone "$ZONE"; stops ;;
-  *) sed -n '2,6s/^# \{0,1\}//p' "$0"; exit 1 ;;
+  *) sed -n '2,7s/^# \{0,1\}//p' "$0"; exit 1 ;;
 esac
