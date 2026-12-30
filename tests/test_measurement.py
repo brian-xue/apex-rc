@@ -1,0 +1,240 @@
+"""A measurement that is not complete says so. Else a race in which somebody was missing, or of which half was not written down, would pass as a good one."""
+
+import contextlib
+import dataclasses
+import sqlite3
+
+import numpy as np
+import pytest
+
+from tools import complete
+from tools.measure_sessions import felt
+
+T0, SECONDS = 1000.0, 60.0
+
+
+def person(without=lambda t: False, countdown_s=3.0, lap_s=27.0, **more):
+    """Laps without a break, one state every 10 ms, and what the simulation has written down. ``without(t)``: these states never came."""
+    came, races = [], []
+    for n in range(int(SECONDS / (countdown_s + lap_s))):
+        ticks = np.arange(-round(countdown_s * 100) + 1, round(lap_s * 100) + 1)
+        t = T0 + n * (countdown_s + lap_s) + 0.01 * np.arange(len(ticks))
+        came += [x for a, k in zip(t, ticks, strict=True) if not without(a - T0) for x in (a, n, k)]
+        races.append(dict(late=[[n, k - 1, 0.001, a] for a, k in zip(t, ticks, strict=True)], work=[[n, k, 0.001, a] for a, k in zip(t, ticks, strict=True)]))
+    log = dict(races=[dict(late=[x for r in races for x in r["late"]], work=[x for r in races for x in r["work"]])])
+    return dict(dict(came=came, events=[], laps=[dict(t=T0 + 30, attempt="a", saved=True, error=None)], ready_s=1.0, closed=None, silent=False), **more), log
+
+
+def took_part(z, log):
+    return complete.took_part("person 1", z, T0, T0 + SECONDS, log)
+
+
+def test_somebody_who_drives_all_the_time():
+    assert took_part(*person()) == []
+    assert took_part(*person(without=lambda t: 20 < t < 20.03)) == []  # that is for the limits to judge
+
+
+@pytest.mark.parametrize("what, change", {
+    "no state for": dict(without=lambda t: 30 < t < 32.5),
+    "no state for 5": dict(without=lambda t: t > 9),  # gone, and nobody has said so
+    "no state for 15": dict(without=lambda t: t < 15),  # came late
+    "states in": dict(without=lambda t: t % 1 < 0.1),  # never silent for long, but a tenth is missing
+    "no states": dict(without=lambda t: True),
+    "drove during": dict(countdown_s=9.0, lap_s=21.0),
+    "connection was ended": dict(closed=(1006, "")),
+    "nothing was heard": dict(silent=True),
+    "was not saved: disk full": dict(laps=[dict(t=T0, attempt="a", saved=False, error="disk full")]),
+}.items())
+def test_somebody_who_was_not_there_all_the_time(what, change):
+    assert any(what in p for p in took_part(*person(**change)))
+
+
+def test_the_times_of_all_ticks_are_there():
+    z, log = person()
+    assert any("no times" in p for p in took_part(z, None))
+    for name in ("late", "work"):
+        cut = dict(races=[dict(log["races"][0], **{name: log["races"][0][name][:-500]})])
+        assert any("not written down 500 ticks" in p and name in p for p in took_part(z, cut)), name
+    late = [x for x in log["races"][0]["late"] if (x[0], x[1]) != (0, 3)]
+    assert any("first ten" in p for p in took_part(z, dict(races=[dict(log["races"][0], late=late)])))
+    assert took_part(z, dict(races=[]))
+
+
+def test_a_silence_counts_also_across_the_edge():
+    """A gap that begins while something happens and ends after it, a state that never came, and a race that began anew."""
+    z, _ = person(without=lambda t: 10 < t < 10.5)
+    assert felt(z, T0 + 8, T0 + 9)["gap_ms"]["max"] == pytest.approx(10, abs=0.1)
+    assert felt(z, T0 + 9, T0 + 10.2)["gap_ms"]["max"] > 490 and felt(z, T0 + 10.3, T0 + 11)["gap_ms"]["max"] > 490
+    assert felt(z)["lost"] == 49 and felt(z)["late_states_percent"] == pytest.approx(100 * 49 / 6000, abs=0.01)
+
+
+def test_processes_that_ended():
+    a = dict(places=[1, 2], builder=3, packer=4)
+    assert complete.helped(a, a, [0, 1]) == []
+    assert "simulation 2 has ended" in complete.helped(a, dict(a, places=[1, 9]), [0, 1])[0] and complete.helped(a, dict(a, places=[1, 9]), [0]) == []
+    assert "builder" in complete.helped(a, dict(a, builder=9), [0])[0] and "packer" in complete.helped(a, dict(a, packer=None), [0])[0]
+
+
+@pytest.fixture(scope="module")
+def recording(tmp_path_factory):
+    """A real, short recording. -> (attempt, replay, outcome, valid) -> bytes"""
+    from backend.race.recording import COLUMNS, pack
+
+    table = np.zeros((30, len(COLUMNS)))
+    return lambda attempt, replay, outcome="finished", valid=True: pack(table, dict(attempt=attempt, id=replay, outcome=outcome, valid=valid))
+
+
+def test_ghosts(tmp_path, recording):
+    def files(*valid):
+        for k, v in enumerate(valid):
+            (tmp_path / f"{k}").write_bytes(recording("", f"{k}", valid=v))
+        return [tmp_path / f"{k}" for k in range(len(valid))]
+
+    ask = lambda made, failed=(), new=None: complete.ghosts(made, list(failed), files(*[True] * len(made)) if new is None else new, 0, 100)  # noqa: E731
+    assert ask([(10, 40), (50, 75)]) == []
+    assert "during 49 %" in ask([(10, 40), (50, 69)])[0]
+    assert "during 30 %" in ask([(10, 40), (10, 40)])[0]  # the same time twice is no more
+    assert "during 45 %" in ask([(10, 40), (85, 130)])[0]  # nor is what came after the end
+    assert "could not be made: x" in ask([(0, 60)], ["x"])[0]
+    assert "0 are on the disk" in ask([(0, 60)], new=[])[0]
+    assert "did not get around" in ask([(0, 60)], new=files(False))[0]
+    (tmp_path / "0").write_bytes(b"cut off")
+    assert "damaged" in ask([(0, 60)], new=[tmp_path / "0"])[0]
+
+
+def test_the_memory_of_every_process():
+    assert complete.measured([[500, 400, 300, 200, 100]] * 6, 5, 60, 10) == []
+    assert "only on Linux" in complete.measured([[]] * 6, 5, 60, 10)[0]  # that made 0 MB, and was within the limit
+    assert "only on Linux" in complete.measured([*[[500, 400, 300, 200, 100]] * 5, [500, 400, 300, 200]], 5, 60, 10)[0]
+    assert "only 2 times" in complete.measured([[1] * 5] * 2, 5, 60, 10)[0] and complete.measured([], 5, 5, 10)
+
+
+# ---------------------------------------------------------------- laps
+@dataclasses.dataclass
+class Game:
+    """Laps as the game keeps them, through the store of the game itself."""
+
+    home: object
+    recording: object
+    n: int = 0
+
+    def __post_init__(self):
+        from backend.records.store import Store
+        self.store, self.laps = Store(), complete.Laps(self.home)
+
+    def lap(self, valid=True, told=True):
+        from backend.records import store
+        self.n += 1
+        attempt, outcome = f"lap {self.n}", "finished" if valid else "wall"
+        about = store.described(attempt, dict(mode="race", handling="simcade", record_class="c", event=dict(key="k", track="Austin", direction="forward", grip=1.0), outcome=outcome, valid=valid, reason=None, ranked=True,
+                                              complete=True, lap_time=60.0, splits=[], laps=[]))
+        (self.home / "replays" / f"{about['id']}.json.gz").write_bytes(self.recording(attempt, about["id"], outcome, valid))
+        self.store.enter(about)
+        if told:
+            self.laps.tell(attempt, valid, self.n)
+        return about["id"]
+
+    def files(self):
+        return {f.name.removesuffix(".json.gz"): f.read_bytes() for f in (self.home / "replays").iterdir()}
+
+    def backup(self, files=None, asked_at=None):
+        with contextlib.closing(sqlite3.connect(self.home / f"copy-{self.n}")) as copy:
+            self.store.db.backup(copy)
+        self.laps.backup(self.home / f"copy-{self.n}", self.files() if files is None else files, self.n + 1 if asked_at is None else asked_at)
+
+    def sql(self, text, *values):
+        with self.store.db:
+            self.store.db.execute(text, values)
+
+    def found(self, what, **how):
+        self.laps.finish(**how)
+        assert any(what in p for p in self.laps.problems), self.laps.problems
+        return True
+
+
+@pytest.fixture
+def game(tmp_path, monkeypatch, recording):
+    monkeypatch.setenv("CAR_GAME_HOME", str(tmp_path))
+    (tmp_path / "replays").mkdir(exist_ok=True)
+    g = Game(tmp_path, recording)
+    yield g
+    g.store.close()
+
+
+def test_laps_that_count_stay_and_of_the_others_the_newest_30(game):
+    from backend.records.store import KEEP_FAILED
+    for k in range(45):
+        game.lap(valid=False)
+        if k % 5 == 0:
+            game.lap()
+        if k % 10 == 0:
+            game.backup()
+    game.backup()
+    out = game.laps.finish()
+    assert game.laps.problems == []
+    assert out == dict(laps=54, that_count=9, that_do_not=45, of_these_with_recording=KEEP_FAILED, recordings_checked=54, backups=6, backup_grew=[2, 54])  # also those that have gone since
+
+
+def test_a_lap_that_counts_has_lost_its_recording(game):
+    r = game.lap()
+    (game.home / "replays" / f"{r}.json.gz").unlink()
+    assert game.found("1 recordings are missing")
+
+
+def test_a_lap_that_counts_was_dropped_like_one_that_does_not(game):
+    r = game.lap()
+    game.sql("UPDATE laps SET replay = NULL")
+    (game.home / "replays" / f"{r}.json.gz").unlink()
+    assert game.found("1 laps that count have no recording")
+
+
+@pytest.mark.parametrize("keeps, what", [(29, "of the newest 30 laps that do not count have no recording"), (31, "older laps that do not count still have one")])
+def test_too_few_or_too_many_failed_ones_are_kept(game, monkeypatch, keeps, what):
+    from backend.records import store
+    monkeypatch.setattr(store, "KEEP_FAILED", keeps)
+    for _ in range(35):
+        game.lap(valid=False)
+    assert game.found(what)
+
+
+def test_a_recording_is_damaged_changed_or_of_another_lap(game):
+    a, b = game.lap(), game.lap()
+    game.backup()
+    here = game.home / "replays"
+    (here / f"{a}.json.gz").write_bytes((here / f"{b}.json.gz").read_bytes())
+    assert game.found(f"recording {a} has changed")
+    game.laps = complete.Laps(game.home)
+    assert game.found("is not the one of lap lap 1", exact=False)
+    (here / f"{a}.json.gz").write_bytes((here / f"{b}.json.gz").read_bytes()[:100])
+    game.laps = complete.Laps(game.home)
+    assert game.found("damaged", exact=False)
+    (here / "f00.json.gz").write_bytes(b"")
+    assert game.found("1 recordings belong to no lap", exact=False)
+
+
+def test_a_backup_is_the_game_at_one_moment(game):
+    game.lap()
+    game.lap(valid=False)
+    files = game.files()
+    game.backup(files=dict(list(files.items())[:1]))
+    assert any("backup 1: 1 recordings are missing" in p for p in game.laps.problems)
+    game.laps = complete.Laps(game.home)
+    game.laps.tell("lap 1", True, 1)
+    game.laps.tell("lap 3", True, 3)  # somebody was told, and it is not there
+    game.backup(asked_at=3)
+    assert game.laps.problems == []
+    game.backup(asked_at=4)
+    assert any("backup 2: 1 laps that were saved are not in the history" in p for p in game.laps.problems)
+    game.laps.backups.append(["lap 2"])
+    assert game.found("backup 3 is not the history", exact=False)
+
+
+def test_laps_that_are_there_twice_or_were_never_driven(game):
+    game.lap(told=False)
+    assert game.found("1 laps, but the players were told of 0")
+    game.lap()
+    r = game.lap()
+    game.sql("UPDATE laps SET replay = ?", r)
+    assert game.found("two laps have the same recording")
+    laps = complete.rows(game.home / "records.sqlite")
+    assert any("attempt is there twice" in p for p in complete.kept("x", [*laps, laps[0]], [r]))

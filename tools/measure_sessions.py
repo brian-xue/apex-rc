@@ -7,7 +7,10 @@ The people are programs, each in a process of its own on this same computer, so 
 
 --proxy    the port of an HTTPS proxy in front of the game, as when it is deployed. Then --port says where the proxy looks for the game
 
-A state is late when it comes more than 15 ms after the best of the last 200: then its picture is drawn without it.
+A state is late when it comes more than 15 ms after the best of the last 200: then its picture is drawn without it. One that never came counts as late, too.
+
+A result only counts when it is complete: both drove all the time for at least ten minutes, every tick was written down, ghosts were made during at least half of the time, and
+nothing ended on its own (tools/complete.py). Else this says INCOMPLETE and what is missing, and ends with 2. With 1 it ends when something is over its limit.
 """
 
 from __future__ import annotations
@@ -23,9 +26,9 @@ import json
 import multiprocessing
 import os
 import pathlib
+import queue
 import shutil
 import signal
-import sqlite3
 import ssl
 import subprocess
 import sys
@@ -33,12 +36,14 @@ import tarfile
 import tempfile
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.request
 from time import perf_counter
 
 import numpy as np
 
+from . import complete
 from .bot import Bot
 from .measure_load import FRESH, LINUX, memory, served, spread
 
@@ -64,7 +69,7 @@ class Person:
 
     def __init__(self, base: str, window: str, track: str, wall: bool = False):
         self.base, self.window, self.track, self.wall = base, window, track, wall
-        self.came, self.events, self.saved, self.n, self.state, self.closed = array.array("d"), [], 0, 0, None, None
+        self.came, self.events, self.laps, self.n, self.state, self.closed, self.silent = array.array("d"), [], [], 0, None, None, False
 
     async def orders(self):
         t = perf_counter()
@@ -73,7 +78,7 @@ class Person:
             await asyncio.sleep(0.1)
         if s["status"] != "ready":
             raise RuntimeError(s["text"])
-        self.attempt, self.ready_s = a, perf_counter() - t
+        self.attempt, self.first, self.ready_s = a, a, perf_counter() - t
         self.bot = Bot(await asyncio.to_thread(ask, self.base, f"/v1/assets/courses/{s['course']}"))
         return self
 
@@ -95,8 +100,8 @@ class Person:
                             await self.ws.send(json.dumps(dict(v=1, type="input", attempt=self.attempt, seq=seq, **want)))
                     elif m["type"] == "restarted":
                         self.attempt, seq = m["attempt"], 0
-                    elif m["type"] == "saved":
-                        self.saved += bool(m["saved"])
+                    elif m["type"] == "saved" and m["attempt"].split(".")[0] == self.first:  # not one that this measurement has put there
+                        self.laps.append(dict(t=now, attempt=m["attempt"], saved=bool(m["saved"]), error=m.get("error")))
                         await self.again()
                     elif m["type"] == "event":
                         self.events.append((now, m["event"], m.get("reason")))
@@ -107,6 +112,21 @@ class Person:
             except websockets.ConnectionClosed as e:
                 self.closed = e.rcvd and (e.rcvd.code, e.rcvd.reason)
         return self
+
+    async def drives_on(self, over=lambda: False):
+        """Drives, and does not wait for ever for a game that says nothing."""
+        t, began = asyncio.create_task(self.drives(over)), perf_counter()
+        while not (await asyncio.wait({t}, timeout=1))[0]:
+            if perf_counter() - (self.came[-3] if self.came else began) > 10:
+                self.silent = True
+                t.cancel()
+                break
+        with contextlib.suppress(asyncio.CancelledError):
+            await t
+        return self
+
+    def felt(self) -> dict:
+        return dict(came=self.came, events=self.events, laps=self.laps, ready_s=self.ready_s, closed=self.closed, silent=self.silent)
 
     async def again(self):
         self.n += 1
@@ -135,8 +155,7 @@ def person(k: int, base: str, out, stop, begin):
         out.put((k, "ready"))
         await asyncio.to_thread(begin.wait)
         await asyncio.sleep(0.0137 * k)  # the ticks of two races neither fall together by design nor apart
-        await p.drives(stop.is_set)
-        return dict(came=p.came, events=p.events, saved=p.saved, ready_s=p.ready_s)
+        return (await p.drives_on(stop.is_set)).felt()
 
     try:
         out.put((k, asyncio.run(go())))
@@ -152,7 +171,15 @@ def people(base: str, n: int):
     all_ = [ctx.Process(target=person, args=(k, base, said, stop, begin), daemon=True) for k in range(n)]
 
     def heard(one=None):
-        k, z = said.get(timeout=300)
+        end_at = perf_counter() + 300
+        while True:
+            with contextlib.suppress(queue.Empty):
+                k, z = said.get(timeout=2)
+                break
+            if gone := [k for k, p in enumerate(all_) if p.exitcode]:
+                raise SystemExit(f"person {gone[0]} has ended without a word")
+            if perf_counter() > end_at:
+                raise SystemExit("a person has said nothing for five minutes")
         if isinstance(z, dict) and "failed" in z:
             raise SystemExit(f"person {k}: {z['failed']}")
         return k, z
@@ -175,7 +202,7 @@ def people(base: str, n: int):
 # ---------------------------------------------------------------- what they felt
 def felt(z: dict, since: float = 0.0, until: float = float("inf")) -> dict:
     c = np.array(z["came"]).reshape(-1, 3)
-    c = c[(c[:, 0] >= since) & (c[:, 0] <= until)]
+    c = c[max(0, np.searchsorted(c[:, 0], since) - 1):np.searchsorted(c[:, 0], until, "right") + 1]  # with the one before and the one after: a silence may begin or end outside
     late, gaps, lost = [], [], 0
     for r in np.unique(c[:, 1]):
         t, k = c[c[:, 1] == r][:, 0], c[c[:, 1] == r][:, 2]
@@ -186,7 +213,7 @@ def felt(z: dict, since: float = 0.0, until: float = float("inf")) -> dict:
         lost += int(k[-1] - k[0] + 1 - len(k))
     late = np.array(late)
     pauses = [(e, why) for t, e, why in z["events"] if e in ("suspended", "held", "died") and why != "focus" and since <= t <= until]
-    return dict(states=len(late), late_states_percent=round(float((late > 0.015).mean() * 100), 3), gap_ms=spread(gaps), lost=lost, pauses=pauses, laps_saved=z["saved"], ready_s=round(z["ready_s"], 1))
+    return dict(states=len(late), late_states_percent=round(100 * float((late > 0.015).sum() + lost) / (len(late) + lost), 3), gap_ms=spread(gaps), lost=lost, pauses=pauses, laps_saved=sum(p["saved"] for p in z["laps"]), ready_s=round(z["ready_s"], 1))
 
 
 def ticks(folder: pathlib.Path) -> list[dict]:
@@ -196,7 +223,7 @@ def ticks(folder: pathlib.Path) -> list[dict]:
         r = json.loads(f.read_text())
         late, work = ([x for z in r["races"] for x in z[k]] for k in ("late", "work"))
         ms = np.array([x for _, k, x, _ in late if k >= 0]) * 1e3
-        first = [x * 1e3 for i, k, x, _ in late if i == late[0][0] and 0 <= k < 10]
+        first = [x * 1e3 for i, k, x, _ in late if i == late[0][0] and 0 <= k < 10] or [float("nan")]
         out.append(dict(late_ms=spread(ms / 1e3, 2), more_than_2_ms=int((ms > 2).sum()), more_than_10_ms=int((ms > 10).sum()), work_ms=spread([x for _, k, x, _ in work if k >= 0], 2), first_ten_late_ms=round(max(first), 2),
                         collector_ms=spread([d for _, d, _ in r["collected"]], 1), file=f.name))
     return out
@@ -260,36 +287,51 @@ def share(d: np.ndarray) -> dict:
 
 
 # ---------------------------------------------------------------- the long run
-def race(base: str, near: str, a) -> dict:
-    """Both drive lap after lap. In every second minute the builder makes one ghost after the other that nobody has asked for before."""
-    made, over, used = [], threading.Event(), []
+def race(base: str, near: str, home: pathlib.Path, a) -> dict:
+    """Both drive lap after lap. In every second minute, and a little longer, the builder makes one ghost after the other that nobody has asked for before."""
+    made, failed, over, used, every_s = [], [], threading.Event(), [], min(10, a.minutes * 60)
 
     def builds():
-        k = 0
+        k = -1
         while not over.is_set():
-            if (perf_counter() - t0) % (2 * a.period) < a.period:
+            if (perf_counter() - t0) % (2 * a.period) < 0.9 * a.period:
                 over.wait(0.2)
                 continue
-            t = perf_counter()
-            ask(near, "/v1/measure/build", dict(track=FRESH[(k // 2) % len(FRESH)], direction=("forward", "reverse")[k // 2 // len(FRESH) % 2], grip=1.0, opponent=dict(driver=dict(controller="slip-rl", seed=1, v_cap=8.0 + 0.013 * k))))
-            made.append((t, perf_counter()))
-            k += 1
+            t, k = perf_counter(), k + 1
+            order = dict(track=FRESH[(k // 2) % len(FRESH)], direction=("forward", "reverse")[k // 2 // len(FRESH) % 2], grip=1.0, opponent=dict(driver=dict(controller="slip-rl", seed=1, v_cap=8.0 + 0.013 * k)))
+            try:
+                ask(near, "/v1/measure/build", order)
+                made.append((t, perf_counter()))
+            except (OSError, ValueError) as e:
+                failed.append(f"{type(e).__name__}: {e}")
+                over.wait(1)
 
     with people(base, a.races) as end:
+        before, there = ask(near, "/v1/measure/processes"), set((home / "ghosts").glob("[!.]*"))
         t0, p0 = perf_counter(), processors()
         b = threading.Thread(target=builds, daemon=True)
         if a.ghosts == "on":
             b.start()
         while perf_counter() - t0 < a.minutes * 60:
-            time.sleep(min(10, a.minutes * 60))
-            used.append(sum(memory(near)))
+            time.sleep(every_s)
+            used.append(memory(near))
         t1, busy = perf_counter(), share(processors() - p0)
         heard = end()
         over.set()
         if a.ghosts == "on":
             b.join(120)
-    building = sum(min(e, t1) - s for s, e in made if s < t1)
-    return dict(ghosts=a.ghosts, people=[felt(z) for z in heard], began=t0, ended=t1, made=made, heard=heard, ghosts_made=len(made), building_percent=round(100 * building / (t1 - t0)), ghost_s=spread([(e - s) / 1e3 for s, e in made]), memory_mb=max(used), processors=busy)
+            if b.is_alive():
+                failed.append("the last one took more than two minutes")
+        after = ask(near, "/v1/measure/processes")
+    building, laps = sum(min(e, t1) - s for s, e in made if s < t1), complete.Laps(home)
+    for z in heard:
+        for p in z["laps"]:
+            laps.tell(p["attempt"], None, p["t"])
+    problems = complete.helped(before, after, range(a.races)) + complete.measured(used, a.races + 3, t1 - t0, every_s)
+    if a.ghosts == "on":
+        problems += complete.ghosts(made, failed, sorted(set((home / "ghosts").glob("[!.]*")) - there), t0, t1)
+    out = dict(laps=laps.finish(exact=False), problems=problems + laps.problems, places=before["places"][:a.races])  # a lap that ended with the race may be there without anybody having heard of it
+    return dict(out, ghosts=a.ghosts, people=[felt(z) for z in heard], began=t0, ended=t1, made=made, heard=heard, ghosts_made=len(made), building_percent=round(100 * building / (t1 - t0)), ghost_s=spread([(e - s) / 1e3 for s, e in made]), memory_mb=max(map(sum, used)) or float("nan"), processors=busy)
 
 
 # ---------------------------------------------------------------- one goes on, whatever the other does
@@ -360,49 +402,61 @@ def checks(base: str, near: str, home: pathlib.Path, laps: int) -> dict:
             os.kill(before["builder"], signal.SIGKILL)
             await asyncio.sleep(4)
         for t in tasks:
+            if t.done():
+                t.result()  # tells what has gone wrong
             t.cancel()
 
-    out["laps"] = asyncio.run(both_save(base, home, laps))  # first, so that there are laps to look at
+    out["laps"], problems = asyncio.run(both_save(base, near, home, laps))  # first, so that there are laps to look at
+    before = ask(near, "/v1/measure/processes")
     with people(base, 1) as end:
         time.sleep(4)
         asyncio.run(go())
         (a,) = end()
+    after = ask(near, "/v1/measure/processes")
+    if out.get("downloads") != 5:
+        problems.append(f"{out.get('downloads', 0)} laps were downloaded, not 5")
+    problems += complete.helped(before, after, [0], ["packer"]) + ([] if after["builder"] else ["the builder did not come back"])
     out["beside"] = {what: felt(a, t0, t1)["gap_ms"]["max"] for what, t0, t1 in marks}
-    out["other"] = felt(a)
-    return out
+    return dict(out, other=felt(a), problems=problems, heard=[a], began=marks[0][1], ended=marks[-1][2], places=before["places"][:1])
 
 
-async def both_save(base: str, home: pathlib.Path, laps: int) -> dict:
-    """Two people crash again and again, and somebody makes backups all the time. Then every lap must be there once, with its recording, also in each backup."""
+async def both_save(base: str, near: str, home: pathlib.Path, laps: int) -> tuple[dict, list[str]]:
+    """Two people crash again and again: laps that do not count, more of them than keep their recordings. Beside them, a lap that counts is saved every few seconds, and
+    somebody makes one backup after the other. Then every lap must be where it belongs, in the game and in each backup. -> (numbers, problems)"""
+    book, two = complete.Laps(home), [Person(base, w, t, wall=True) for w, t in (("x", TRACKS[0]), ("y", TRACKS[1]))]
+
     def backup():
+        t = perf_counter()
         p = subprocess.run([sys.executable, "-m", "backend.service.cli", "backup"], env=dict(os.environ, CAR_GAME_HOME=str(home)), capture_output=True, check=True)
         with tarfile.open(fileobj=io.BytesIO(p.stdout)) as z, tempfile.TemporaryDirectory() as d:
-            (pathlib.Path(d) / "records.sqlite").write_bytes(z.extractfile("records.sqlite").read())
-            return complete(pathlib.Path(d) / "records.sqlite", {pathlib.PurePath(n).name for n in z.getnames()})
+            (f := pathlib.Path(d) / "records.sqlite").write_bytes(z.extractfile("records.sqlite").read())
+            book.backup(f, {pathlib.PurePath(n).name.removesuffix(".json.gz"): z.extractfile(n).read() for n in z.getnames() if n.startswith("replays/")}, t)
 
-    def complete(database, files):
-        with contextlib.closing(sqlite3.connect(database)) as db:
-            assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-            rows = db.execute("SELECT attempt, replay FROM laps").fetchall()
-        assert len({a for a, _ in rows}) == len(rows), "a lap is there twice"
-        assert not (missing := [r for _, r in rows if r and not any(f.startswith(r) for f in files)]), missing
-        return len(rows)
+    async def counts():
+        """The lap of a ghost, saved as if somebody had driven it. The driver of this measurement leaves the track too often for a lap that counts."""
+        z = await asyncio.to_thread(ask, near, "/v1/measure/save", {})
+        book.tell(z["saved"], True, perf_counter())
 
-    before = complete(home / "records.sqlite", {f.name for f in (home / "replays").iterdir()}) if (home / "replays").is_dir() else 0
-    two = [Person(base, w, t, wall=True) for w, t in (("x", TRACKS[0]), ("y", TRACKS[1]))]
+    async def again_and_again(what, pause_s):
+        while not all(t.done() for t in tasks):
+            await what()
+            await asyncio.sleep(pause_s)
+
     for p in two:
         await p.orders()
-    tasks, backups = [asyncio.create_task(p.drives(lambda p=p: p.saved >= laps)) for p in two], []
-    while not all(t.done() for t in tasks):
-        backups.append(await asyncio.to_thread(backup))
-        await asyncio.sleep(1)
-    for t in tasks:
-        t.result()
-    await asyncio.sleep(1)
-    after = complete(home / "records.sqlite", {f.name for f in (home / "replays").iterdir()})
-    each = [p.saved for p in two]
-    assert after - before == sum(each), (before, after, each)
-    return dict(each=each, in_the_database=after - before, backups=len(backups), backup_grew=[min(backups), max(backups)], pauses=sum(e in ("suspended", "held", "died") for p in two for _, e, _ in p.events))
+    await counts()  # the first one before anybody drives: the ghost has to be read for it
+    tasks = [asyncio.create_task(p.drives_on(lambda p=p: len(p.laps) >= laps)) for p in two]
+    await asyncio.gather(again_and_again(lambda: asyncio.to_thread(backup), 1), again_and_again(counts, 4))
+    problems = []
+    for who, p in zip("xy", (t.result() for t in tasks), strict=True):
+        for z in p.laps:
+            book.tell(z["attempt"], False, z["t"])
+        if len(p.laps) < laps or not all(z["saved"] for z in p.laps) or p.closed or p.silent:
+            problems.append(f"person {who}: {sum(z['saved'] for z in p.laps)} of {laps} laps were saved. {p.closed or ''}")
+    out = book.finish()
+    if out["that_do_not"] <= complete.KEEP_FAILED or out["that_count"] < 5 or out["backups"] < 10:
+        problems.append(f"too little was saved to say anything: {out}")
+    return dict(out, pauses=sum(e in ("suspended", "held", "died") for p in two for _, e, _ in p.events)), problems + book.problems
 
 
 # ---------------------------------------------------------------- is that good enough?
@@ -439,30 +493,45 @@ def main():
     q.add_argument("--home", type=pathlib.Path, help="the disk for the laps of this measurement. They are deleted afterwards")
     q.add_argument("--out", type=pathlib.Path)
     a = q.parse_args()
-    a.server_cpus = ""
+    a.server_cpus, rehearsal = "", []
+    if not a.checks:
+        rehearsal = [why for no, why in ((a.minutes < complete.MINUTES, f"{a.minutes:g} minutes are too short, {complete.MINUTES} are the least"), (a.races < 2, "only one race"), (a.ghosts == "off", "no ghosts were made: that is only to compare")) if no]
     tmp, home = pathlib.Path(tempfile.mkdtemp(prefix="sessions-")), pathlib.Path(tempfile.mkdtemp(prefix="laps-", dir=a.home))  # new, so every course and ghost has to be made
     os.environ["CAR_GAME_SESSIONS"] = str(max(2, a.races))
+    out = {}
     try:
         with served(home, a, tmp / "ticks.json", tmp if a.look else None, port=a.port) as near:
             while not all(ask(near, "/v1/measure/processes")["up"]):
                 time.sleep(0.1)
             base = near if not a.proxy else "https://localhost" + (f":{a.proxy}" if a.proxy != 443 else "")
-            out = checks(base, near, home, a.laps) if a.checks else race(base, near, a)
+            out = checks(base, near, home, a.laps) if a.checks else race(base, near, home, a)
+        for k, (z, pid) in enumerate(zip(out["heard"], out.pop("places"), strict=True), 1):
+            f = tmp / f"ticks-{pid}.json"
+            out["problems"] += complete.took_part(f"person {k}", z, out["began"], out["ended"], json.loads(f.read_text()) if f.is_file() else None)
         out["ticks"] = ticks(tmp)
-        if "began" in out:
+        if a.checks:
+            del out["heard"], out["began"], out["ended"]
+        else:
             out["ticks_beside_ghosts"] = beside_ghosts(tmp, out["began"], out.pop("ended"), out["made"])
             out["moments"] = moments(out, tmp)
+        out["verdict"] = [dict(what=w, worst=round(float(v), 3), allowed=m, good=bool(v <= m)) for w, v, m in verdict(out)]
+    except (Exception, SystemExit) as e:  # noqa: BLE001 - whatever it was: there is no result
+        traceback.print_exc()
+        out = dict({k: v for k, v in out.items() if k not in ("heard", "made", "began", "ended")}, problems=[*out.get("problems", []), f"{type(e).__name__}: {e}"], verdict=[])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         shutil.rmtree(home, ignore_errors=True)
-    out["verdict"] = [dict(what=w, worst=round(float(v), 3), allowed=m, good=bool(v <= m)) for w, v, m in verdict(out)]
+    out["problems"] += rehearsal
+    out["complete"] = not out["problems"]
     if a.out:
         a.out.write_text(json.dumps(out, indent=1))
     else:
         print(json.dumps(out, indent=1))
     for v in out["verdict"]:
         print(f"{'ok  ' if v['good'] else 'BAD '} {v['what']:26} {v['worst']:>9} of at most {v['allowed']}")
-    sys.exit(not all(v["good"] for v in out["verdict"]))
+    for z in out["problems"]:
+        print(f"INCOMPLETE  {z}")
+    sys.exit(2 if out["problems"] else not all(v["good"] for v in out["verdict"]))
 
 
 if __name__ == "__main__":

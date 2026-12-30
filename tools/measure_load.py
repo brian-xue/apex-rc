@@ -94,12 +94,18 @@ def inside(port: int):
     sys.modules["backend.simulation.worker"].main = simulation
     app = service.create()
 
-    f = next((data_dir() / "ghosts").glob("[!.]*"), None)
-    lap = unpack(f.read_bytes()) if f else None  # now: later it would be a disturbance of its own
+    laps = []
+
+    def find():
+        if not laps and (f := next((data_dir() / "ghosts").glob("[!.]*"), None)):
+            laps.append(unpack(f.read_bytes()))
+
+    find()  # now, if there is one: later it is a disturbance of its own
 
     @app.post("/v1/measure/save")
     async def save():
-        table, meta = lap
+        find()
+        table, meta = laps[0]
         g, name = app.state.game, f"made-{time.time_ns()}"
         g = g.places[0] if hasattr(g, "places") else g
         about = dict(mode="race", handling="simcade", record_class="made", event=dict(meta["event"], key="made"), outcome="finished", valid=True, reason=None, ranked=True, laps=[], lap_time=meta["lap_time"], splits=meta["splits"],
@@ -116,7 +122,8 @@ def inside(port: int):
     @app.get("/v1/measure/processes")
     async def processes():
         g = app.state.game
-        return dict(places=[p.link and p.link.process.pid for p in g.places], up=[p.up for p in g.places], builder=g.builder.link and g.builder.link.process.pid)
+        pid = lambda x: x.link and x.link.process.pid  # noqa: E731
+        return dict(places=[pid(p) for p in g.places], up=[p.up for p in g.places], builder=pid(g.builder), packer=pid(g.packer))
 
     if where := os.environ.get("APEX_LOOK"):
         watched(app, pathlib.Path(where))
@@ -269,6 +276,8 @@ def served(home, a, ticks: pathlib.Path, look: pathlib.Path | None = None, port:
             time.sleep(0.1)
         SERVICES[base] = p.pid
         yield base
+        if p.poll() is not None:
+            raise SystemExit("the service has ended")
     finally:
         p.terminate()
         try:
