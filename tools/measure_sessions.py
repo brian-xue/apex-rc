@@ -228,6 +228,29 @@ def moments(out: dict, folder: pathlib.Path) -> list[dict]:
     return [{k: round(v, 3 if k == "at_s" else 1) if isinstance(v, float) else v for k, v in m.items()} for m in sorted(worst, key=lambda m: m["at_s"])]
 
 
+def beside_ghosts(folder: pathlib.Path, began: float, ended: float, made: list) -> dict:
+    """The ticks of both races, apart: those that fell into the making of a ghost, and all others."""
+    late, work = [], []
+    for f in sorted(folder.glob("ticks-*.json")):
+        for r in json.loads(f.read_text())["races"]:
+            late += [(t, x) for _, k, x, t in r["late"] if k >= 0]
+            work += [(t, x) for _, k, x, t in r["work"] if k >= 0]
+    out, spans = {}, sorted((max(s, began), min(e, ended)) for s, e in made if s < ended)
+    for name, z in (("late_ms", late), ("work_ms", work)):
+        t, x = np.array(z).T
+        inside = np.zeros(len(t), bool)
+        for s, e in spans:
+            inside |= (t >= s) & (t <= e)
+        for what, these in (("while_made", inside), ("else", ~inside)):
+            these = these & (t >= began) & (t <= ended)
+            out.setdefault(what, {})[name] = spread(x[these], 2)
+            if name == "late_ms":
+                out[what].update(more_than_2_ms=int((x[these] > 0.002).sum()), more_than_10_ms=int((x[these] > 0.010).sum()))
+    seconds = sum(e - s for s, e in spans)
+    out["while_made"]["seconds"], out["else"]["seconds"] = round(seconds, 1), round(ended - began - seconds, 1)
+    return out
+
+
 def processors() -> np.ndarray:
     return np.array([float(v) for v in pathlib.Path("/proc/stat").read_text().splitlines()[0].split()[1:9]]) if LINUX else np.zeros(8)
 
@@ -255,16 +278,18 @@ def race(base: str, near: str, a) -> dict:
     with people(base, a.races) as end:
         t0, p0 = perf_counter(), processors()
         b = threading.Thread(target=builds, daemon=True)
-        b.start()
+        if a.ghosts == "on":
+            b.start()
         while perf_counter() - t0 < a.minutes * 60:
             time.sleep(min(10, a.minutes * 60))
             used.append(sum(memory(near)))
         t1, busy = perf_counter(), share(processors() - p0)
         heard = end()
         over.set()
-        b.join(120)
+        if a.ghosts == "on":
+            b.join(120)
     building = sum(min(e, t1) - s for s, e in made if s < t1)
-    return dict(people=[felt(z) for z in heard], began=t0, made=made, heard=heard, ghosts_made=len(made), building_percent=round(100 * building / (t1 - t0)), ghost_s=spread([(e - s) / 1e3 for s, e in made]), memory_mb=max(used), processors=busy)
+    return dict(ghosts=a.ghosts, people=[felt(z) for z in heard], began=t0, ended=t1, made=made, heard=heard, ghosts_made=len(made), building_percent=round(100 * building / (t1 - t0)), ghost_s=spread([(e - s) / 1e3 for s, e in made]), memory_mb=max(used), processors=busy)
 
 
 # ---------------------------------------------------------------- one goes on, whatever the other does
@@ -405,6 +430,7 @@ def main():
     q.add_argument("--races", type=int, default=2)
     q.add_argument("--minutes", type=float, default=10)
     q.add_argument("--period", type=float, default=60, help="[s] without ghosts being made, then as long with it")
+    q.add_argument("--ghosts", choices=("on", "off"), default="on", help="off: the same races without any ghost being made, to compare")
     q.add_argument("--checks", action="store_true")
     q.add_argument("--laps", type=int, default=20, help="that each of the two saves in the checks")
     q.add_argument("--look", action="store_true", help="also write down when the service stood still. That takes a little time itself")
@@ -424,6 +450,7 @@ def main():
             out = checks(base, near, home, a.laps) if a.checks else race(base, near, a)
         out["ticks"] = ticks(tmp)
         if "began" in out:
+            out["ticks_beside_ghosts"] = beside_ghosts(tmp, out["began"], out.pop("ended"), out["made"])
             out["moments"] = moments(out, tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

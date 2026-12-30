@@ -7,6 +7,7 @@ set -euo pipefail
 ROOT=${APEX_ROOT:-/srv/apex-rc}
 REPOSITORY=${APEX_REPOSITORY:-https://github.com/brian-xue/apex-rc}
 GAME=apex-rc-game-1 NAME=apex-measure
+CONTROL=${APEX_CONTROL:-} # 1: after every round the same once more, without ghosts being made. The difference is what they cost
 CPUS=${APEX_CPUS:-} # for a rehearsal on a larger computer: the processors that everything here gets, as in 0,1
 
 die() { echo "$*"; exit 1; }
@@ -79,7 +80,10 @@ main() {
     return $code
   }
   measure checks --checks || good=1
-  for k in $(seq "$rounds"); do measure "race-$k" --minutes "$minutes" ${APEX_LOOK:+--look} || good=1; done
+  for k in $(seq "$rounds"); do
+    measure "race-$k" --minutes "$minutes" ${APEX_LOOK:+--look} || good=1
+    [ -z "$CONTROL" ] || measure "without-ghosts-$k" --minutes "$minutes" --ghosts off || true
+  done
   printf '\n%s\n' "$([ $good = 0 ] && echo "Everything is within its limits." || echo "Not everything is within its limits.") See $to"
   exit $good
 }
