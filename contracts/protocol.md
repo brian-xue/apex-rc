@@ -20,21 +20,21 @@ The service answers only to its own page: `Host` must be this computer and `Orig
 
 [Deployed](../docs/deployment.md), `Host` must be the public name, and everything but `/login` and `GET /v1/ready` needs a session: without one, 401, or for a page the way to `/login`. `POST`, `DELETE` and the WebSocket must name the page in `Origin`. `GET /v1/ready` answers 503 until the game has come up.
 
-### One window at a time
+### Who has a place
 
-A window names itself with the header `X-Window`, any text of its own up to 64 characters. The game belongs to it from its `POST /v1/attempts` until it leaves the race:
+Two windows can race at the same time, each alone and in a simulation of its own. A window names itself with the header `X-Window`, any text of its own up to 64 characters. A place belongs to it from its `POST /v1/attempts` until it leaves the race:
 
 - While it loads the race, it asks for `GET /v1/attempts/{id}` again and again. When it has not asked for 3 s, or has not connected 10 s after `ready`, the race is given up. Until then it may order another race, which replaces the first.
-- While it is connected, in a race, paused or looking at the result, nobody else gets a race. Only when nothing has moved for 10 minutes, the next order takes the place, and the old connection is closed with code 4408.
+- While it is connected, in a race, paused or looking at the result, nobody else gets this place. Only when nothing has moved for 10 minutes, and no other place is free, the next order takes it, and the old connection is closed with code 4408.
 - A race that has failed, or that is only watched and is ready, belongs to nobody.
 
-Everybody else, also a request without the header, gets 409 after waiting 1 s for the player to leave. The window itself waits up to 10 s, in case its last connection broke and that has not been noticed yet.
+When all places are taken, everybody else, also a request without the header, gets 409 after waiting 1 s for somebody to leave. It waits longer while the simulation of a place is just coming back. A window that has a place gets no second one: it waits up to 10 s for its own, in case its last connection broke and that has not been noticed yet.
 
 An order gets 503 with a sentence for the player when an update is about to be installed, or when the simulation has died too often and is left alone for a while.
 
 ## WebSocket `/v1/live`
 
-One player at a time. A second connection is closed with code 4409. `/v1/live?attempt={id}` connects only to this race, and is closed with code 4410 when there has been another one since.
+One connection for each race. A second one is closed with code 4409. `/v1/live?attempt={id}` connects only to this race, and is closed with code 4410 when there has been another one since. Without `attempt`, it gets the first place that has no connection, which is only good for tools that are alone.
 
 To the service:
 

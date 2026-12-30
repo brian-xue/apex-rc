@@ -56,12 +56,12 @@ A fresh simulation has to load the compiled physics once. When the course comes 
 | Their own simulation | this race is over, and the page says so. The next one can start after a moment |
 | Their own simulation, three times in five minutes | the same, and no race for five minutes, then for longer. Records and menu go on |
 
-Each of these is a test in `tests/test_places.py`, most with two places. The game itself has one (`SESSIONS` in `backend/service/game.py`).
+Each of these is a test in `tests/test_places.py`, most with two places. How many the game has is `SESSIONS` in `backend/service/game.py`.
 
 ## What the numbers are worth
 
 - **They are not from the server.** GitHub's computers were slowed down until a tick took as long as it does there, with the game on the two threads of one core. That is the same number of threads, not the same machine.
-- **One player.** Two were only tried with the prototype and in the tests. Before the limit is raised, it has to be measured on the server.
+- **One player.** What two feel of each other is in [sessions.md](sessions.md).
 - **Records are still the longest gap.** They grow with the number of laps up to 200, which is what was measured.
 - **A race is not protected from a Docker build**, so none runs beside one. When somebody begins while the server builds, it takes up to two seconds until the build has stopped. The race is still loading then.
 - **Without the packer** a lap is written by the service, as before, with the gap from before. This takes three deaths within five minutes.

@@ -1,6 +1,6 @@
 # Playing from anywhere: one VM on Google Cloud
 
-The simulation runs on one Compute Engine VM, the browser draws, exactly as on your own computer. A password keeps everybody else out. One player at a time.
+The simulation runs on one Compute Engine VM, the browser draws, exactly as on your own computer. A password keeps everybody else out. Two people can play at the same time, each alone in a race of their own.
 
 ```
 browser ── HTTPS, WebSocket ──> Caddy (ports 80, 443) ──> car-game serve (no port to the outside) ──> simulation, 100 Hz
