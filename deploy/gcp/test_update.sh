@@ -106,7 +106,8 @@ refused deploy/gcp/update.sh "$good"
 refused deploy/gcp/update.sh back
 [ ! -e "$APEX_ROOT/data/update.json" ]
 docker unpause "$GAME"
-for _ in $(seq 30); do docker exec "$GAME" python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8017/v1/ready', timeout=4)" 2>/dev/null && break; sleep 1; done
+for _ in $(seq 60); do (runs "$newest") >/dev/null && break; sleep 1; done # to Docker, what was paused is unhealthy until the next check, half a minute later
+runs "$newest"
 
 say "Somebody begins a race while a new version is being built"
 deploy/gcp/update.sh passed >"$LOG" 2>&1 &
