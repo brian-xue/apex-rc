@@ -40,7 +40,7 @@ Longest gap in a race while the other player did this, in ms. 10 is a race that 
 - **A third window** is told after 1.0 to 1.1 s. 2 were allowed.
 - **A closed window** frees its place at once, after 0.05 s at the latest. When a computer or its connection is gone without a word, it takes up to 8 s.
 - **A simulation that was killed** is back after 4 to 6 s, on the slow computer after 9.
-- **Saving:** both players saved 20 laps each while one backup after the other was made, 61 to 73 of them. Every lap is in the database once and has its recording, also in every backup. On the slow computer, one of these races was paused by the server.
+- **Saving:** both players saved 20 laps each while one backup after the other was made, 61 to 73 of them. On the slow computer, one of these races was paused by the server. All these laps ended in the wall and do not count, so this said nothing about laps that do. [What is checked now](#which-laps-keep-their-recording) says it.
 - **An update** waits until both have left, with real Docker (`deploy/gcp/test_update.sh`).
 
 ## From a cold start
@@ -61,6 +61,31 @@ Longest gap in a race while the other player did this, in ms. 10 is a race that 
 
 **macOS.** On a Mac, both races sometimes miss a state at the same moment. The service then had the processor for 0.2 to 2 ms out of 15: macOS did not let it run. That happens with one player as well, and the tests allow it now.
 
+## Which laps keep their recording
+
+Every lap stays in the history. A lap that counts keeps its recording for good. Of those that do not count, only the newest 30 keep theirs (`KEEP_FAILED` in `backend/records/store.py`), so that crashes do not fill the disk. That is meant to be so and has not changed.
+
+The measurement saves more than 30 laps that do not count and at least five that do, while backups are being made. Then it looks at the game and at every backup on its own:
+
+- Every lap that a player was told is saved is there, once. A backup has all of those from before it was asked for.
+- Every lap that counts has its recording. Of the others, exactly the newest 30 have one, and nothing is left of the older ones.
+- Each recording can be read, is the one of its lap, and is the same in every backup.
+- Each backup is the history as it was at one moment, and none has fewer laps than the one before.
+
+The laps that count are those of a ghost, saved as if somebody had driven them, because the driver of the measurement leaves the track too often.
+
+## When a measurement counts
+
+One in which something was missing looks better than it is. So before anything is compared with a limit, `tools/complete.py` asks whether it is all there:
+
+- Both players drove for the whole ten minutes: at least 95 states a second, never 2 s without one, driving during at least 80 % of the time, and no connection that ended.
+- The simulations of both have written down every tick of which a state came, and they, the builder and the packer are the same processes as at the beginning.
+- Ghosts were made during at least half of the time, all of them are on the disk, and all got around the track.
+- The memory of every process was measured each time, and every lap was saved.
+- There were three rounds.
+
+Otherwise it says INCOMPLETE and what is missing, and ends with 2. When something is over its limit, it ends with 1. The limits are the same as before. A state that never came counts as a late one now, which is stricter.
+
 ## Measure it on the server
 
 ```bash
@@ -68,7 +93,7 @@ deploy/gcp/apex.sh measure      # this commit, which must be on GitHub: the chec
 deploy/gcp/apex.sh measured     # how far it is, and its results
 ```
 
-It takes about 40 minutes. It builds the version beside the installed one and runs it in containers of its own, with laps of its own. The game stays as it is and can be played: as soon as somebody begins, the measurement ends. An update waits until it is over.
+It takes about 40 minutes. It builds the version beside the installed one and runs it in containers of its own, with laps of its own. It only begins when the game says that nobody plays. The game stays as it is and can be played: as soon as somebody begins, or the game gives no clear answer any more, the measurement ends. An update waits until it is over.
 
 On any computer: `uv run python -m tools.measure_sessions --help`.
 
