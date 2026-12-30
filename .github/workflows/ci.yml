@@ -133,4 +133,6 @@ jobs:
           git config uploadpack.allowFilter true && git fetch -q --unshallow # to be cloned from, like GitHub
           APEX_ROOT="$RUNNER_TEMP" APEX_REPOSITORY="file://$GITHUB_WORKSPACE" APEX_HOST=localhost deploy/gcp/test_update.sh
       - if: failure()
-        run: docker compose -f deploy/compose.yaml logs --tail 100
+        run: |
+          sudo ss -ltnp 'sport = :80 or sport = :443' # who has the ports, in case Caddy did not get them
+          docker compose -f deploy/compose.yaml logs --tail 100
