@@ -68,6 +68,14 @@ def test_a_silence_counts_also_across_the_edge():
     assert felt(z)["lost"] == 49 and felt(z)["late_states_percent"] == pytest.approx(100 * 49 / 6000, abs=0.01)
 
 
+def test_a_number_that_is_missing_is_never_good_enough():
+    from tools.measure_sessions import verdict
+    nan = float("nan")
+    for memory, first in ((nan, (1, 1)), (1500, (nan, 1)), (1500, (1, nan))):
+        out = dict(ticks=[dict(late_ms=dict(p99=1, max=3), first_ten_late_ms=f) for f in first], people=[dict(late_states_percent=0, pauses=[])] * 2, memory_mb=memory)
+        assert [w for w, v, m in verdict(out) if not v <= m] == ["memory_mb" if first == (1, 1) else "first_ten_ticks_late_ms"]
+
+
 def test_processes_that_ended():
     a = dict(places=[1, 2], builder=3, packer=4)
     assert complete.helped(a, a, [0, 1]) == []
@@ -217,16 +225,32 @@ def test_a_backup_is_the_game_at_one_moment(game):
     game.lap(valid=False)
     files = game.files()
     game.backup(files=dict(list(files.items())[:1]))
-    assert any("backup 1: 1 recordings are missing" in p for p in game.laps.problems)
+    assert game.found("backup 1: 1 recordings are missing")
     game.laps = complete.Laps(game.home)
-    game.laps.tell("lap 1", True, 1)
-    game.laps.tell("lap 3", True, 3)  # somebody was told, and it is not there
     game.backup(asked_at=3)
-    assert game.laps.problems == []
     game.backup(asked_at=4)
-    assert any("backup 2: 1 laps that were saved are not in the history" in p for p in game.laps.problems)
-    game.laps.backups.append(["lap 2"])
+    game.laps.tell("lap 1", True, 1)
+    game.lap(valid=False, told=False)
+    game.laps.tell("lap 3", False, 3)  # somebody was told, and only the second backup had to have it. That they were, is known only now
+    assert game.found("backup 2: 1 laps that were saved are not in the history", exact=False)
+    assert not any("backup 1" in p for p in game.laps.problems)
+    at, laps, files = game.laps.backups[1]
+    game.laps.backups.append((0, laps[1:], files))
     assert game.found("backup 3 is not the history", exact=False)
+
+
+def test_a_lap_that_is_just_being_saved(game, monkeypatch):
+    """The recording is there before the entry. That is no damage, but the measurement has to wait for it."""
+    game.lap()
+    (game.home / "replays" / "f00.json.gz").write_bytes(b"half")
+    waits = []
+    def sleep(s):
+        waits.append(s)
+        if len(waits) == 1:
+            (game.home / "replays" / "f00.json.gz").unlink()
+            game.lap()
+    monkeypatch.setattr(complete.time, "sleep", sleep)
+    assert game.laps.finish()["laps"] == 2 and game.laps.problems == [] and len(waits) == 2
 
 
 def test_laps_that_are_there_twice_or_were_never_driven(game):

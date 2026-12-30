@@ -222,6 +222,8 @@ def ticks(folder: pathlib.Path) -> list[dict]:
     for f in sorted(folder.glob("ticks-*.json")):
         r = json.loads(f.read_text())
         late, work = ([x for z in r["races"] for x in z[k]] for k in ("late", "work"))
+        if not late:
+            continue  # nobody has driven with this one. Whether somebody should have, tools/complete.py knows
         ms = np.array([x for _, k, x, _ in late if k >= 0]) * 1e3
         first = [x * 1e3 for i, k, x, _ in late if i == late[0][0] and 0 <= k < 10] or [float("nan")]
         out.append(dict(late_ms=spread(ms / 1e3, 2), more_than_2_ms=int((ms > 2).sum()), more_than_10_ms=int((ms > 10).sum()), work_ms=spread([x for _, k, x, _ in work if k >= 0], 2), first_ten_late_ms=round(max(first), 2),
@@ -302,7 +304,7 @@ def race(base: str, near: str, home: pathlib.Path, a) -> dict:
             try:
                 ask(near, "/v1/measure/build", order)
                 made.append((t, perf_counter()))
-            except (OSError, ValueError) as e:
+            except Exception as e:  # noqa: BLE001 - told in the result
                 failed.append(f"{type(e).__name__}: {e}")
                 over.wait(1)
 
@@ -330,7 +332,9 @@ def race(base: str, near: str, home: pathlib.Path, a) -> dict:
     problems = complete.helped(before, after, range(a.races)) + complete.measured(used, a.races + 3, t1 - t0, every_s)
     if a.ghosts == "on":
         problems += complete.ghosts(made, failed, sorted(set((home / "ghosts").glob("[!.]*")) - there), t0, t1)
-    out = dict(laps=laps.finish(exact=False), problems=problems + laps.problems, places=before["places"][:a.races])  # a lap that ended with the race may be there without anybody having heard of it
+    if t1 - t0 < complete.MINUTES * 60:
+        problems.append(f"{t1 - t0:.0f} s are too short, {complete.MINUTES} minutes are the least")
+    out = dict(seconds=round(t1 - t0, 1), laps=laps.finish(exact=False), problems=problems + laps.problems, places=before["places"][:a.races])  # a lap that ended with the race may be there without anybody having heard of it
     return dict(out, ghosts=a.ghosts, people=[felt(z) for z in heard], began=t0, ended=t1, made=made, heard=heard, ghosts_made=len(made), building_percent=round(100 * building / (t1 - t0)), ghost_s=spread([(e - s) / 1e3 for s, e in made]), memory_mb=max(map(sum, used)) or float("nan"), processors=busy)
 
 
@@ -463,7 +467,7 @@ async def both_save(base: str, near: str, home: pathlib.Path, laps: int) -> tupl
 def verdict(out: dict) -> list[tuple[str, float, float]]:
     """(what, the worst that was measured, what is allowed)"""
     t, z = out["ticks"], []
-    most = lambda name, values: z.append((name, max(values), LIMITS[name]))  # noqa: E731
+    most = lambda name, values: z.append((name, float(np.max(list(values))), LIMITS[name]))  # noqa: E731 - one that is missing (nan) is the worst, and never good enough
     if "people" in out:
         most("tick_late_p99_ms", [x["late_ms"]["p99"] for x in t])
         most("tick_late_max_ms", [x["late_ms"]["max"] for x in t])
@@ -495,7 +499,7 @@ def main():
     a = q.parse_args()
     a.server_cpus, rehearsal = "", []
     if not a.checks:
-        rehearsal = [why for no, why in ((a.minutes < complete.MINUTES, f"{a.minutes:g} minutes are too short, {complete.MINUTES} are the least"), (a.races < 2, "only one race"), (a.ghosts == "off", "no ghosts were made: that is only to compare")) if no]
+        rehearsal = [why for no, why in ((a.races < 2, "only one race"), (a.ghosts == "off", "no ghosts were made: that is only to compare")) if no]
     tmp, home = pathlib.Path(tempfile.mkdtemp(prefix="sessions-")), pathlib.Path(tempfile.mkdtemp(prefix="laps-", dir=a.home))  # new, so every course and ghost has to be made
     os.environ["CAR_GAME_SESSIONS"] = str(max(2, a.races))
     out = {}

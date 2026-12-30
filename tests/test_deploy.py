@@ -236,7 +236,7 @@ def test_what_changes_after_the_build_keeps_the_old_version(server, then, how):
 def test_a_measurement_needs_a_clear_answer(server, says):
     s = server(says)
     r = s("measure.sh", s.new, "1", "1")
-    assert r.returncode == 1 and "nothing was done" in r.stderr, r
+    assert r.returncode == 2 and "nothing was done" in r.stderr, r
     assert s.log == ""
 
 
@@ -268,7 +268,7 @@ def test_a_measurement_ends_when_that_is_no_longer_clear(server, then, during):
     s = server(lambda log: then if during in log else (200, NOBODY))
     t = time.monotonic()
     r = s("measure.sh", s.new, "2", "1", **{"FAKE_TAKES" if during == "build" else "FAKE_MEASURES": "25"})
-    assert r.returncode == 1 and "The measurement was ended" in r.stderr, r
+    assert r.returncode == 2 and "The measurement was ended" in r.stderr, r
     assert "race" not in s.log and s.log.endswith("rm apex-measure-proxy apex-measure\n") and time.monotonic() - t < 20
 
 

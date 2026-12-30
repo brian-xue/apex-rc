@@ -13,7 +13,7 @@ CONTROL=${APEX_CONTROL:-} # 1: after every round the same once more, without gho
 ALONE=${APEX_ALONE:-} # 1: for a rehearsal on a computer that has no game which could be asked
 CPUS=${APEX_CPUS:-} # for a rehearsal on a larger computer: the processors that everything here gets, as in 0,1
 
-die() { echo "$*" >&2; exit 1; }
+die() { echo "$*" >&2; exit 2; }
 
 at='' state=''
 look() { # state: nobody, playing, or unclear. Asked from outside the container, which takes 5 ms of the processor and not 100. Docker is only asked for the address again when nobody answers
@@ -61,7 +61,7 @@ away() {
 
 main() {
   local commit=$1 rounds=${2:-3} minutes=${3:-10} source=$ROOT/measured/source to k worst=0
-  [[ $commit =~ ^[0-9a-f]{40}$ ]] || { sed -n '2,6s/^# \{0,1\}//p' "$0"; exit 1; }
+  [[ $commit =~ ^[0-9a-f]{40}$ ]] || { sed -n '2,6s/^# \{0,1\}//p' "$0"; exit 2; }
   exec 9>"$ROOT/.updating"
   flock 9 # an update waits until this is over
   look

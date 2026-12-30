@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import pathlib
 import sqlite3
+import time
 from collections.abc import Iterable
 
 import numpy as np
@@ -142,38 +143,50 @@ class Laps:
     """The laps of a measurement, in the game and in every backup of it. ``tell`` it of each lap when a player hears that it is saved."""
 
     def __init__(self, home: pathlib.Path):
-        self.home, self.told, self.contents, self.owners, self.problems, self.backups = home, [], {}, {}, [], []
+        self.home, self.told, self.contents, self.owners, self.problems, self.backups = home, [], {}, {}, [], []  # backups: (when it was asked for, its laps, its recordings)
 
     def tell(self, attempt: str, valid: bool | None, at: float):
         self.told.append((at, attempt, valid))
 
-    def look(self, name: str, database: pathlib.Path, files: dict[str, bytes], told: list) -> list[sqlite3.Row]:
-        laps = rows(database)
-        self.problems += kept(name, laps, files, told)
+    def look(self, name: str, laps: list[sqlite3.Row], files: dict[str, bytes]):
         for replay, data in files.items():
             if self.contents.setdefault(replay, data) != data:
                 self.problems.append(f"{name}: recording {replay} has changed")
         for z in laps:
             if z["replay"] and self.owners.setdefault(z["replay"], (z["attempt"], z["outcome"])) != (z["attempt"], z["outcome"]):
                 self.problems.append(f"{name}: recording {z['replay']} belongs to another lap than before")
-        return laps
 
     def backup(self, database: pathlib.Path, files: dict[str, bytes], asked_at: float):
-        """Every lap that a player had been told of by then must be in it."""
-        self.backups.append([z["attempt"] for z in self.look(f"backup {len(self.backups) + 1}", database, files, [(a, v) for t, a, v in self.told if t < asked_at])])
+        """Every lap that a player had been told of by then must be in it. That is looked at in the end, when all have said what they were told."""
+        laps = rows(database)
+        self.look(f"backup {len(self.backups) + 1}", laps, files)
+        self.backups.append((asked_at, laps, set(files)))
+
+    def now(self) -> tuple[list[sqlite3.Row], dict[str, bytes]]:
+        """The game itself, as soon as nothing changes any more: the last lap may just be being saved."""
+        there, end = None, time.monotonic() + 20
+        while time.monotonic() < end:
+            before, there = there, (rows(self.home / "records.sqlite"), {f.name.removesuffix(".json.gz"): f.stat().st_size for f in (self.home / "replays").glob("*")})  # with those that were never finished
+            if before and before[1] == there[1] and list(map(tuple, before[0])) == list(map(tuple, there[0])):
+                return there[0], {r: (self.home / "replays" / (r + ".json.gz") if "." not in r else self.home / "replays" / r).read_bytes() for r in there[1]}
+            time.sleep(0.5)
+        raise ValueError("the laps still change, 20 s after the last race")
 
     def finish(self, exact: bool = True) -> dict:
         """And now the game itself. -> what there is, in numbers. ``exact``: there may be no lap that no player was told of."""
-        files = {f.name.removesuffix(".json.gz"): f.read_bytes() for f in (self.home / "replays").glob("*")}  # with those that were never finished
-        laps = self.look("the game", self.home / "records.sqlite", files, [(a, v) for _, a, v in self.told])
-        attempts, before = [z["attempt"] for z in laps], []
+        laps, files = self.now()
+        self.look("the game", laps, files)
+        self.problems += kept("the game", laps, files, [(a, v) for _, a, v in self.told])
+        attempts, before, sizes = [z["attempt"] for z in laps], [], [len(z) for _, z, _ in self.backups]
         if exact and len(attempts) != len(self.told):
             self.problems.append(f"the game: {len(attempts)} laps, but the players were told of {len(self.told)}")
-        for k, b in enumerate(self.backups, 1):
+        for k, (asked_at, there, recordings) in enumerate(self.backups, 1):
+            self.problems += kept(f"backup {k}", there, recordings, [(a, v) for t, a, v in self.told if t < asked_at])
+            b = [z["attempt"] for z in there]
             if b != attempts[:len(b)] or b[:len(before)] != before:
                 self.problems.append(f"backup {k} is not the history as it was at one moment")
             before = b
         self.problems += intact(self.owners, self.contents)
         failed = [z for z in laps if not z["valid"]]
         return dict(laps=len(laps), that_count=len(laps) - len(failed), that_do_not=len(failed), of_these_with_recording=sum(bool(z["replay"]) for z in failed), recordings_checked=len(self.contents), backups=len(self.backups),
-                    backup_grew=[min(map(len, self.backups), default=0), max(map(len, self.backups), default=0)])
+                    backup_grew=[min(sizes, default=0), max(sizes, default=0)])
