@@ -12,6 +12,7 @@ that reach the bot: a gap is the time between two of them, 10 ms when nothing di
 from __future__ import annotations
 
 import argparse
+import array
 import asyncio
 import collections
 import contextlib
@@ -43,32 +44,40 @@ AROUND_S = 0.25  # a gap belongs to an operation when it begins between its star
 
 # ---------------------------------------------------------------- inside the service
 def simulation(*args):
-    """The game's own simulation process. Leaves behind how late every tick was, and how long it took."""
+    """The game's own simulation process. Leaves behind how late every tick was, how long it took, and when Python's garbage collector ran. In plain arrays, which that does not have to look through."""
     from backend.simulation import worker
 
     where = pathlib.Path(os.environ["APEX_TICKS"])
-    make, kept = worker.Race, []
+    make, kept, collected, began = worker.Race, [], array.array("d"), [0.0]
 
     class Log(collections.deque):
         def append(self, x):
             super().append(x)
-            self.into.append((self.race.id, self.race.k, x, perf_counter()))
+            self.into.extend((self.race.n, self.race.k, x, perf_counter()))
 
     def race(*a, **k):
         r = make(*a, **k)
         for name in ("late", "work"):
             z = Log(maxlen=60_000)
-            z.race, z.into = r, []
+            z.race, z.into = r, array.array("d")
             setattr(r, name, z)
         kept.append(r)
         return r
 
+    def collecting(phase, info):
+        if phase == "start":
+            began[0] = perf_counter()
+        elif (took := perf_counter() - began[0]) > 0.001:
+            collected.extend((began[0], took, info["generation"]))
+
     worker.Race = race
+    gc.callbacks.append(collecting)
     try:
         worker.main(*args)
     finally:
         if kept:  # a place that nobody has used says nothing
-            where.with_name(f"{where.stem}-{os.getpid()}.json").write_text(json.dumps([dict(late=r.late.into, work=r.work.into) for r in kept]))
+            rows = lambda z, n: np.array(z).reshape(-1, n).tolist()  # noqa: E731
+            where.with_name(f"{where.stem}-{os.getpid()}.json").write_text(json.dumps(dict(races=[dict(late=rows(r.late.into, 4), work=rows(r.work.into, 4)) for r in kept], collected=rows(collected, 3))))
 
 
 def inside(port: int):
@@ -349,7 +358,7 @@ def first_ticks(f: pathlib.Path) -> dict:
     """The first ten after GO of the first race in this process, and all that were driven."""
     if not (all_ := sorted(f.parent.glob(f"{f.stem}-*.json"))):
         return {}
-    r = json.loads(all_[0].read_text())
+    r = json.loads(all_[0].read_text())["races"]
     if not r or not r[0]["late"]:
         return {}
     late, work = r[0]["late"], [w for z in r for w in z["work"] if w[1] >= 0]

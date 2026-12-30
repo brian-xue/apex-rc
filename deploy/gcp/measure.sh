@@ -75,7 +75,7 @@ main() {
     return $code
   }
   measure checks --checks || good=1
-  for k in $(seq "$rounds"); do measure "race-$k" --minutes "$minutes" || good=1; done
+  for k in $(seq "$rounds"); do measure "race-$k" --minutes "$minutes" ${APEX_LOOK:+--look} || good=1; done
   printf '\n%s\n' "$([ $good = 0 ] && echo "Everything is within its limits." || echo "Not everything is within its limits.") See $to"
   exit $good
 }

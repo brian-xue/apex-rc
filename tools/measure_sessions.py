@@ -13,8 +13,10 @@ A state is late when it comes more than 15 ms after the best of the last 200: th
 from __future__ import annotations
 
 import argparse
+import array
 import asyncio
 import contextlib
+import gc
 import gzip
 import io
 import json
@@ -62,7 +64,7 @@ class Person:
 
     def __init__(self, base: str, window: str, track: str, wall: bool = False):
         self.base, self.window, self.track, self.wall = base, window, track, wall
-        self.came, self.events, self.saved, self.n, self.state, self.closed = [], [], 0, 0, None, None
+        self.came, self.events, self.saved, self.n, self.state, self.closed = array.array("d"), [], 0, 0, None, None
 
     async def orders(self):
         t = perf_counter()
@@ -86,7 +88,7 @@ class Person:
                     now, m = perf_counter(), json.loads(text)
                     if m["type"] == "state" and m["attempt"] == self.attempt:
                         self.state = m
-                        self.came.append((now, self.n, m["tick"]))
+                        self.came.extend((now, self.n, m["tick"]))
                         if m["phase"] in ("countdown", "driving"):
                             seq += 1
                             want = dict(steer=1.0, throttle=0.5, brake=0, gear="F") if self.wall and m["tick"] >= 300 else self.bot(m)
@@ -121,7 +123,7 @@ class Person:
     async def sees(self, phase, seconds=20):
         async with asyncio.timeout(seconds):
             t = perf_counter()
-            while not (self.came and self.came[-1][0] > t and self.state["phase"] == phase):
+            while not (self.came and self.came[-3] > t and self.state["phase"] == phase):
                 await asyncio.sleep(0.005)
 
 
@@ -129,6 +131,7 @@ def person(k: int, base: str, out, stop, begin):
     """In a process of its own. Tells when its race is ready, and at the end what it has felt."""
     async def go():
         p = await Person(base, f"person-{k}", TRACKS[k]).orders()
+        gc.disable()  # a browser has none that could hold up a state
         out.put((k, "ready"))
         await asyncio.to_thread(begin.wait)
         await asyncio.sleep(0.0137 * k)  # the ticks of two races neither fall together by design nor apart
@@ -171,7 +174,8 @@ def people(base: str, n: int):
 
 # ---------------------------------------------------------------- what they felt
 def felt(z: dict, since: float = 0.0, until: float = float("inf")) -> dict:
-    c = np.array([x for x in z["came"] if since <= x[0] <= until])
+    c = np.array(z["came"]).reshape(-1, 3)
+    c = c[(c[:, 0] >= since) & (c[:, 0] <= until)]
     late, gaps, lost = [], [], 0
     for r in np.unique(c[:, 1]):
         t, k = c[c[:, 1] == r][:, 0], c[c[:, 1] == r][:, 2]
@@ -190,11 +194,38 @@ def ticks(folder: pathlib.Path) -> list[dict]:
     out = []
     for f in sorted(folder.glob("ticks-*.json")):
         r = json.loads(f.read_text())
-        late, work = ([x for z in r for x in z[k]] for k in ("late", "work"))
+        late, work = ([x for z in r["races"] for x in z[k]] for k in ("late", "work"))
         ms = np.array([x for _, k, x, _ in late if k >= 0]) * 1e3
         first = [x * 1e3 for i, k, x, _ in late if i == late[0][0] and 0 <= k < 10]
-        out.append(dict(late_ms=spread(ms / 1e3, 2), more_than_2_ms=int((ms > 2).sum()), more_than_10_ms=int((ms > 10).sum()), work_ms=spread([x for _, k, x, _ in work if k >= 0], 2), first_ten_late_ms=round(max(first), 2)))
+        out.append(dict(late_ms=spread(ms / 1e3, 2), more_than_2_ms=int((ms > 2).sum()), more_than_10_ms=int((ms > 10).sum()), work_ms=spread([x for _, k, x, _ in work if k >= 0], 2), first_ten_late_ms=round(max(first), 2),
+                        collector_ms=spread([d for _, d, _ in r["collected"]], 1), file=f.name))
     return out
+
+
+def moments(out: dict, folder: pathlib.Path) -> list[dict]:
+    """The worst of it: when it was, and what went on. Ticks that began more than 5 ms late, gaps of more than 20 ms between two states, and when the service stood still."""
+    t0, made, z = out.pop("began"), out.pop("made"), []
+    building = lambda a, b: any(s < b and e > a for s, e in made)  # noqa: E731
+    for f in sorted(folder.glob("ticks-*.json")):
+        r = json.loads(f.read_text())
+        late, work, seen = [x for q in r["races"] for x in q["late"] if x[1] >= 0], {(n, k): w for q in r["races"] for n, k, w, _ in q["work"]}, 0.0
+        for i, (n, k, x, t) in enumerate(late):
+            if x > 0.005 and t > seen:  # the first of several: those after it catch up
+                seen = t + 0.2
+                around = late[i:i + 20]
+                z.append(dict(what="tick", who=f.stem, at_s=t - t0, ms=max(q[2] for q in around) * 1e3, ticks=sum(q[2] > 0.005 for q in around), tick=int(k), run=int(n), work_before_ms=work.get((n, k - 1), 0) * 1e3,
+                              collector_ms=sum(d for s, d, _ in r["collected"] if t - 0.1 < s < t) * 1e3, building=building(t - x, t)))
+    for p, person_ in enumerate(out.pop("heard")):
+        c = np.array(person_["came"]).reshape(-1, 3)
+        for i in np.flatnonzero((np.diff(c[:, 0]) > 0.020) & (np.diff(c[:, 1]) == 0)):
+            z.append(dict(what="gap", who=f"person {p}", at_s=c[i, 0] - t0, ms=(c[i + 1, 0] - c[i, 0]) * 1e3, tick=int(c[i, 2]), run=int(c[i, 1]), building=building(c[i, 0], c[i + 1, 0])))
+    if (f := folder / "stalls.json").is_file():
+        for t, took, cpu in json.loads(f.read_text())["stalls"]:
+            if t > t0:
+                z.append(dict(what="service", who="service", at_s=t - t0, ms=took * 1e3, processor_ms=cpu * 1e3, building=building(t, t + took)))
+    z = [m for m in z if m["at_s"] > 0]
+    worst = sorted(z, key=lambda m: -m["ms"])[:40]
+    return [{k: round(v, 3 if k == "at_s" else 1) if isinstance(v, float) else v for k, v in m.items()} for m in sorted(worst, key=lambda m: m["at_s"])]
 
 
 def processors() -> np.ndarray:
@@ -233,7 +264,7 @@ def race(base: str, near: str, a) -> dict:
         over.set()
         b.join(120)
     building = sum(min(e, t1) - s for s, e in made if s < t1)
-    return dict(people=[felt(z) for z in heard], ghosts_made=len(made), building_percent=round(100 * building / (t1 - t0)), ghost_s=spread([(e - s) / 1e3 for s, e in made]), memory_mb=max(used), processors=busy)
+    return dict(people=[felt(z) for z in heard], began=t0, made=made, heard=heard, ghosts_made=len(made), building_percent=round(100 * building / (t1 - t0)), ghost_s=spread([(e - s) / 1e3 for s, e in made]), memory_mb=max(used), processors=busy)
 
 
 # ---------------------------------------------------------------- one goes on, whatever the other does
@@ -376,6 +407,7 @@ def main():
     q.add_argument("--period", type=float, default=60, help="[s] without ghosts being made, then as long with it")
     q.add_argument("--checks", action="store_true")
     q.add_argument("--laps", type=int, default=20, help="that each of the two saves in the checks")
+    q.add_argument("--look", action="store_true", help="also write down when the service stood still. That takes a little time itself")
     q.add_argument("--port", type=int, default=0)
     q.add_argument("--proxy", type=int)
     q.add_argument("--home", type=pathlib.Path, help="the disk for the laps of this measurement. They are deleted afterwards")
@@ -385,12 +417,14 @@ def main():
     tmp, home = pathlib.Path(tempfile.mkdtemp(prefix="sessions-")), pathlib.Path(tempfile.mkdtemp(prefix="laps-", dir=a.home))  # new, so every course and ghost has to be made
     os.environ["CAR_GAME_SESSIONS"] = str(max(2, a.races))
     try:
-        with served(home, a, tmp / "ticks.json", port=a.port) as near:
+        with served(home, a, tmp / "ticks.json", tmp if a.look else None, port=a.port) as near:
             while not all(ask(near, "/v1/measure/processes")["up"]):
                 time.sleep(0.1)
             base = near if not a.proxy else "https://localhost" + (f":{a.proxy}" if a.proxy != 443 else "")
             out = checks(base, near, home, a.laps) if a.checks else race(base, near, a)
         out["ticks"] = ticks(tmp)
+        if "began" in out:
+            out["moments"] = moments(out, tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         shutil.rmtree(home, ignore_errors=True)
