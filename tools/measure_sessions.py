@@ -9,6 +9,8 @@ The people are programs, each in a process of its own on this same computer, so 
 
 A state is late when it comes more than 15 ms after the best of the last 200: then its picture is drawn without it. One that never came counts as late, too.
 
+Limits are compared with what was measured, unrounded. Only what is printed is rounded.
+
 A result only counts when it is complete: both drove all the time for at least ten minutes, every tick was written down, ghosts were made during at least half of the time, and
 nothing ended on its own (tools/complete.py). Else this says INCOMPLETE and what is missing, and ends with 2. With 1 it ends when something is over its limit.
 """
@@ -45,7 +47,7 @@ import numpy as np
 
 from . import complete
 from .bot import Bot
-from .measure_load import FRESH, LINUX, memory, served, spread
+from .measure_load import FRESH, LINUX, memory, served
 
 TRACKS = ("Austin", "Spielberg", "Monza", "Budapest")  # one for each race
 LIMITS = dict(tick_late_p99_ms=2, tick_late_max_ms=10, late_states_percent=0.1, pauses=0, first_ten_ticks_late_ms=10, gap_ms=30, refused_after_s=2, freed_after_s=10, memory_mb=2000)
@@ -200,6 +202,12 @@ def people(base: str, n: int):
 
 
 # ---------------------------------------------------------------- what they felt
+def spread(z, times=1e3) -> dict:
+    """In ms, and not rounded: this is compared with the limits."""
+    z = np.asarray(z, float) * times
+    return dict(p50=float(np.median(z)), p99=float(np.percentile(z, 99)), max=float(z.max()), n=len(z)) if len(z) else {}
+
+
 def felt(z: dict, since: float = 0.0, until: float = float("inf")) -> dict:
     c = np.array(z["came"]).reshape(-1, 3)
     c = c[max(0, np.searchsorted(c[:, 0], since) - 1):np.searchsorted(c[:, 0], until, "right") + 1]  # with the one before and the one after: a silence may begin or end outside
@@ -213,7 +221,7 @@ def felt(z: dict, since: float = 0.0, until: float = float("inf")) -> dict:
         lost += int(k[-1] - k[0] + 1 - len(k))
     late = np.array(late)
     pauses = [(e, why) for t, e, why in z["events"] if e in ("suspended", "held", "died") and why != "focus" and since <= t <= until]
-    return dict(states=len(late), late_states_percent=round(100 * float((late > 0.015).sum() + lost) / (len(late) + lost), 3), gap_ms=spread(gaps), lost=lost, pauses=pauses, laps_saved=sum(p["saved"] for p in z["laps"]), ready_s=round(z["ready_s"], 1))
+    return dict(states=len(late), late_states_percent=100 * float((late > 0.015).sum() + lost) / (len(late) + lost), gap_ms=spread(gaps), lost=lost, pauses=pauses, laps_saved=sum(p["saved"] for p in z["laps"]), ready_s=z["ready_s"])
 
 
 def ticks(folder: pathlib.Path) -> list[dict]:
@@ -226,8 +234,8 @@ def ticks(folder: pathlib.Path) -> list[dict]:
             continue  # nobody has driven with this one. Whether somebody should have, tools/complete.py knows
         ms = np.array([x for _, k, x, _ in late if k >= 0]) * 1e3
         first = [x * 1e3 for i, k, x, _ in late if i == late[0][0] and 0 <= k < 10] or [float("nan")]
-        out.append(dict(late_ms=spread(ms / 1e3, 2), more_than_2_ms=int((ms > 2).sum()), more_than_10_ms=int((ms > 10).sum()), work_ms=spread([x for _, k, x, _ in work if k >= 0], 2), first_ten_late_ms=round(max(first), 2),
-                        collector_ms=spread([d for _, d, _ in r["collected"]], 1), file=f.name))
+        out.append(dict(late_ms=spread(ms, 1), more_than_2_ms=int((ms > 2).sum()), more_than_10_ms=int((ms > 10).sum()), work_ms=spread([x for _, k, x, _ in work if k >= 0]), first_ten_late_ms=max(first),
+                        collector_ms=spread([d for _, d, _ in r["collected"]]), file=f.name))
     return out
 
 
@@ -272,7 +280,7 @@ def beside_ghosts(folder: pathlib.Path, began: float, ended: float, made: list) 
             inside |= (t >= s) & (t <= e)
         for what, these in (("while_made", inside), ("else", ~inside)):
             these = these & (t >= began) & (t <= ended)
-            out.setdefault(what, {})[name] = spread(x[these], 2)
+            out.setdefault(what, {})[name] = spread(x[these])
             if name == "late_ms":
                 out[what].update(more_than_2_ms=int((x[these] > 0.002).sum()), more_than_10_ms=int((x[these] > 0.010).sum()))
     seconds = sum(e - s for s, e in spans)
@@ -464,10 +472,10 @@ async def both_save(base: str, near: str, home: pathlib.Path, laps: int) -> tupl
 
 
 # ---------------------------------------------------------------- is that good enough?
-def verdict(out: dict) -> list[tuple[str, float, float]]:
-    """(what, the worst that was measured, what is allowed)"""
+def verdict(out: dict) -> list[dict]:
+    """What, the worst that was measured, what is allowed, and whether that is good enough. Nothing is rounded here."""
     t, z = out["ticks"], []
-    most = lambda name, values: z.append((name, float(np.max(list(values))), LIMITS[name]))  # noqa: E731 - one that is missing (nan) is the worst, and never good enough
+    most = lambda name, values: z.append(dict(what=name, worst=(v := float(np.max(list(values)))), allowed=LIMITS[name], good=v <= LIMITS[name]))  # noqa: E731 - one that is missing (nan) is the worst, and never good enough
     if "people" in out:
         most("tick_late_p99_ms", [x["late_ms"]["p99"] for x in t])
         most("tick_late_max_ms", [x["late_ms"]["max"] for x in t])
@@ -481,6 +489,12 @@ def verdict(out: dict) -> list[tuple[str, float, float]]:
         most("pauses", [len(out["other"]["pauses"]) + out["laps"]["pauses"]])
     most("first_ten_ticks_late_ms", [x["first_ten_late_ms"] for x in t])
     return z
+
+
+def shown(v: dict) -> str:
+    """For people. What is just over a limit does not look as if it were on it."""
+    worst = f"{v['worst']:.3f}"
+    return f"{'ok  ' if v['good'] else 'BAD '} {v['what']:26} {worst if v['good'] or float(worst) != v['allowed'] else v['worst']:>9} of at most {v['allowed']}"
 
 
 def main():
@@ -518,7 +532,7 @@ def main():
         else:
             out["ticks_beside_ghosts"] = beside_ghosts(tmp, out["began"], out.pop("ended"), out["made"])
             out["moments"] = moments(out, tmp)
-        out["verdict"] = [dict(what=w, worst=round(float(v), 3), allowed=m, good=bool(v <= m)) for w, v, m in verdict(out)]
+        out["verdict"] = verdict(out)
     except (Exception, SystemExit) as e:  # noqa: BLE001 - whatever it was: there is no result
         traceback.print_exc()
         out = dict({k: v for k, v in out.items() if k not in ("heard", "made", "began", "ended")}, problems=[*out.get("problems", []), f"{type(e).__name__}: {e}"], verdict=[])
@@ -532,7 +546,7 @@ def main():
     else:
         print(json.dumps(out, indent=1))
     for v in out["verdict"]:
-        print(f"{'ok  ' if v['good'] else 'BAD '} {v['what']:26} {v['worst']:>9} of at most {v['allowed']}")
+        print(shown(v))
     for z in out["problems"]:
         print(f"INCOMPLETE  {z}")
     sys.exit(2 if out["problems"] else not all(v["good"] for v in out["verdict"]))

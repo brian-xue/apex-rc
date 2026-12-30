@@ -292,7 +292,7 @@ def served(home, a, ticks: pathlib.Path, look: pathlib.Path | None = None, port:
 SERVICES: dict[str, int] = {}
 
 
-def memory(base: str) -> list[int]:
+def memory(base: str) -> list[float]:
     """Linux: what the service and each of its processes take, with what they share divided among them. [MB]"""
     if not LINUX:
         return []
@@ -306,7 +306,7 @@ def memory(base: str) -> list[int]:
     out = []
     for pid in mine:
         with contextlib.suppress(OSError):
-            out.append(round(int(next(z for z in pathlib.Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines() if z.startswith("Pss:")).split()[1]) / 1024))
+            out.append(int(next(z for z in pathlib.Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines() if z.startswith("Pss:")).split()[1]) / 1024)
     return sorted(out, reverse=True)
 
 
@@ -343,7 +343,7 @@ def one(name: str, home, a, cpus) -> dict:
         while not isinstance(z := said.get(timeout=60), dict):
             pass
         p.join(10)
-        used = memory(base)
+        used = [round(x) for x in memory(base)]
     if "failed" in z:
         return dict(failed=z["failed"])
     out = felt(z, calls)

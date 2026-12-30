@@ -2,13 +2,15 @@
 
 import contextlib
 import dataclasses
+import json
+import pathlib
 import sqlite3
 
 import numpy as np
 import pytest
 
 from tools import complete
-from tools.measure_sessions import felt
+from tools.measure_sessions import LIMITS, felt, shown, ticks, verdict
 
 T0, SECONDS = 1000.0, 60.0
 
@@ -69,11 +71,60 @@ def test_a_silence_counts_also_across_the_edge():
 
 
 def test_a_number_that_is_missing_is_never_good_enough():
-    from tools.measure_sessions import verdict
     nan = float("nan")
     for memory, first in ((nan, (1, 1)), (1500, (nan, 1)), (1500, (1, nan))):
         out = dict(ticks=[dict(late_ms=dict(p99=1, max=3), first_ten_late_ms=f) for f in first], people=[dict(late_states_percent=0, pauses=[])] * 2, memory_mb=memory)
-        assert [w for w, v, m in verdict(out) if not v <= m] == ["memory_mb" if first == (1, 1) else "first_ten_ticks_late_ms"]
+        assert [v["what"] for v in verdict(out) if not v["good"]] == ["memory_mb" if first == (1, 1) else "first_ten_ticks_late_ms"]
+
+
+# ---------------------------------------------------------------- unrounded
+def results(**worst):
+    """What a race and the checks give, all of it far below the limits, apart from ``worst``."""
+    w = dict(dict.fromkeys(LIMITS, 0.0), **worst)
+    ticks = [dict(late_ms=dict(p99=w["tick_late_p99_ms"], max=w["tick_late_max_ms"]), first_ten_late_ms=w["first_ten_ticks_late_ms"])]
+    return (dict(ticks=ticks, people=[dict(late_states_percent=w["late_states_percent"], pauses=[0] * int(w["pauses"]))], memory_mb=w["memory_mb"]),
+            dict(ticks=ticks, beside=dict(x=w["gap_ms"]), refused_after_s=w["refused_after_s"], freed_after_s=w["freed_after_s"], other=dict(pauses=[0] * int(w["pauses"])), laps=dict(pauses=0)))
+
+
+@pytest.mark.parametrize("name", LIMITS)
+def test_every_limit_is_exact(name):
+    """On the limit is good, and the smallest step beyond it is not, however it looks when it is printed."""
+    bad = lambda x: {v["what"] for z in results(**{name: x}) for v in verdict(z) if not v["good"]}  # noqa: E731
+    assert bad(LIMITS[name]) == set()
+    assert bad(1 if name == "pauses" else np.nextafter(LIMITS[name], np.inf)) == {name}
+
+
+def test_the_limits_are_the_ones_that_were_agreed():
+    assert LIMITS == dict(tick_late_p99_ms=2, tick_late_max_ms=10, late_states_percent=0.1, pauses=0, first_ten_ticks_late_ms=10, gap_ms=30, refused_after_s=2, freed_after_s=10, memory_mb=2000)
+
+
+@pytest.mark.parametrize("late_s, name", [(0.0020004, "tick_late_p99_ms"), (0.0100004, "tick_late_max_ms"), (0.0100004, "first_ten_ticks_late_ms")])
+def test_ticks_are_not_rounded_on_the_way(tmp_path, late_s, name):
+    late = [[0, k, late_s if name != "tick_late_max_ms" or k == 500 else 0.0, 0.0] for k in range(1000)]
+    (tmp_path / "ticks-1.json").write_text(json.dumps(dict(races=[dict(late=late, work=[[0, k, 0.001, 0.0] for k in range(1000)])], collected=[])))
+    race, _ = results()
+    v = {v["what"]: v for v in verdict(dict(race, ticks=ticks(tmp_path)))}[name]
+    assert not v["good"] and v["worst"] == pytest.approx(late_s * 1e3, abs=1e-9)
+    assert shown(v).split()[2] == str(v["worst"])  # and not "10.000 of at most 10"
+
+
+def test_states_and_gaps_are_not_rounded_on_the_way():
+    z, _ = person(without=lambda t: 10 <= t < 10.0601 - 1e-6 or 40 < t < 40.0001)
+    late = felt(z)["late_states_percent"]
+    n = felt(z)["states"] + felt(z)["lost"]
+    assert late == 100 * felt(z)["lost"] / n
+    z = dict(z, came=[x for k in range(500) for x in (T0 + 0.01 * k + (0.02004 if k >= 250 else 0), 0, k)])
+    assert felt(z)["gap_ms"]["max"] == pytest.approx(30.04, abs=1e-6)  # was 30.0, and within the limit
+
+
+def test_memory_is_not_rounded_on_the_way(monkeypatch):
+    from tools import measure_load
+    files = {"/proc/7/stat": "7 (python) S 1 7", "/proc/7/smaps_rollup": "Rss: 9 kB\nPss: 2048400 kB\n"}
+    monkeypatch.setattr(measure_load, "LINUX", True)
+    monkeypatch.setattr(measure_load.pathlib.Path, "glob", lambda self, _: [pathlib.Path("/proc/7/stat")])
+    monkeypatch.setattr(measure_load.pathlib.Path, "read_text", lambda self: files[str(self)])
+    monkeypatch.setitem(measure_load.SERVICES, "x", 7)
+    assert measure_load.memory("x") == [2048400 / 1024] and 2000 < sum(measure_load.memory("x")) < 2000.5
 
 
 def test_processes_that_ended():
