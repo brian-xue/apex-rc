@@ -1,0 +1,58 @@
+# Only on this branch, and removed before it is merged: from the version that is on the server today to this one and back again, with both update scripts.
+name: Way back to main
+
+on:
+  push:
+    branches: [claude/project-thread-e7my6f]
+    paths: [.github/workflows/way-back.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  back:
+    name: ${{ matrix.first }} script first
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        first: [new, old]
+    env:
+      OLD: bd87bec
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: There and back
+        env:
+          FIRST: ${{ matrix.first }}
+        run: |
+          export APEX_ROOT="$RUNNER_TEMP/apex" APEX_REPOSITORY="file://$GITHUB_WORKSPACE" APEX_HOST=localhost
+          git config uploadpack.allowFilter true; git config uploadpack.allowAnySHA1InWant true
+          old=$(git rev-parse $OLD) new=$(git rev-parse HEAD)
+          mkdir -p "$APEX_ROOT" && mkdir -m 777 "$APEX_ROOT/data"
+          touch "$APEX_ROOT/password"
+          git show "$old:deploy/gcp/update.sh" > "$APEX_ROOT/update.sh"; chmod +x "$APEX_ROOT/update.sh"
+          (cd deploy && printf 'APEX_HOST=localhost\nAPEX_DATA=%s\nAPEX_PASSWORD_FILE=%s\nAPEX_RACING=%s\n' "$APEX_ROOT/data" "$APEX_ROOT/password" "$(git rev-parse HEAD:vendor/racing)" > .env)
+          git submodule update -q --init --depth 1
+          docker compose -f deploy/compose.yaml build --quiet
+          openssl rand -base64 18 | docker run --rm -i apex-rc:local car-game password > "$APEX_ROOT/password"
+          rm deploy/.env
+          runs() { docker ps --filter name=apex-rc-game-1 --filter health=healthy --format '{{.Image}}' | grep -qx "apex-rc:${1:0:12}"; }
+          works() { # a ghost is computed, and what it leaves in the data folder is there for the next version
+            mine=(-sk -H "Cookie: __Host-apex=$(docker exec apex-rc-game-1 car-game session)" -H "Origin: https://localhost" -H "Content-Type: application/json")
+            for i in $(seq 60); do a=$(curl "${mine[@]}" -d '{"track": "Spielberg", "opponent": {"level": "expert"}}' https://localhost/v1/attempts | jq -r .attempt); [ "$a" != null ] && break; sleep 1; done
+            for i in $(seq 90); do s=$(curl "${mine[@]}" "https://localhost/v1/attempts/$a"); [ "$(jq -r .status <<<"$s")" = preparing ] || break; sleep 1; done
+            jq -e '.status == "ready" and .ghost_meta.valid' <<<"$s"
+            curl "${mine[@]}" https://localhost/v1/results | jq -e '.results | type == "array"'
+            sleep 11
+          }
+          echo "== today's version, by today's script"; "$APEX_ROOT/update.sh" "$old"; runs "$old"; works
+          if [ "$FIRST" = new ]; then install -m 0755 deploy/gcp/update.sh "$APEX_ROOT/update.sh"; fi
+          echo "== to stage 1, by the $FIRST script"; SECONDS=0; "$APEX_ROOT/update.sh" "$new"; echo "there after $SECONDS s"; runs "$new"; works
+          docker images; SECONDS=0
+          if [ "$FIRST" = new ]; then "$APEX_ROOT/update.sh" back; else "$APEX_ROOT/update.sh" back && exit 1 || true; SECONDS=0; "$APEX_ROOT/update.sh" "$old"; fi
+          echo "== back after $SECONDS s"; runs "$old"; works
+          echo "== and to stage 1 again"; SECONDS=0; "$APEX_ROOT/update.sh" back; echo "after $SECONDS s"; runs "$new"; works
