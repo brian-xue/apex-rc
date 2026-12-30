@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        game: [before]
+        game: [before, after]
         what: ["start,start,nothing,history,bests", "best,preview,replay", "telemetry,save,menu"]
         round: [1, 2]
     steps:

@@ -200,7 +200,7 @@ OPERATIONS = dict(
     nothing=lambda base, k, known: None,
     history=lambda base, k, known: raw(base, "/v1/results"),
     bests=lambda base, k, known: raw(base, "/v1/results?bests=true"),
-    best=lambda base, k, known: raw(base, "/v1/best?track=Austin&handling=simcade"),
+    best=lambda base, k, known: raw(base, f"/v1/best?track={FRESH[k % len(FRESH)]}&handling=simcade"),  # on a track that nobody has loaded yet
     preview=lambda base, k, known: raw(base, f"/v1/tracks/{FRESH[k % len(FRESH)]}/preview"),
     replay=lambda base, k, known: raw(base, f"/v1/assets/replays/{known[k]}"),
     telemetry=lambda base, k, known: raw(base, f"/v1/results/{known[k]}/telemetry"),
@@ -220,6 +220,9 @@ def many_laps(home: pathlib.Path):
     for k in range(200):
         s.add(f"made-{k}", dict(mode="race", handling="simcade", record_class="made", event=dict(meta["event"], key="made"), outcome="finished", valid=True, reason=None, ranked=True, laps=[], lap_time=meta["lap_time"],
                                 splits=meta["splits"], complete=True, ghost=meta["id"], ghost_meta=meta), table)
+    for track in FRESH:
+        s.add(f"made-{track}", dict(mode="race", handling="simcade", record_class=f"made on {track}", event=dict(meta["event"], track=track, key="made"), outcome="finished", valid=True, reason=None, ranked=True, laps=[],
+                                    lap_time=meta["lap_time"], splits=meta["splits"], complete=True, ghost=None, ghost_meta=None), table)
     s.close()
 
 
@@ -241,6 +244,7 @@ def served(home, a, ticks: pathlib.Path, look: pathlib.Path | None = None):
             if p.poll() is not None:
                 raise SystemExit("the service has ended")
             time.sleep(0.1)
+        SERVICES[base] = p.pid
         yield base
     finally:
         p.terminate()
@@ -248,6 +252,27 @@ def served(home, a, ticks: pathlib.Path, look: pathlib.Path | None = None):
             p.wait(20)
         except subprocess.TimeoutExpired:
             p.kill()
+
+
+SERVICES: dict[str, int] = {}
+
+
+def memory(base: str) -> list[int]:
+    """Linux: what the service and each of its processes take, with what they share divided among them. [MB]"""
+    if not LINUX:
+        return []
+    parents = {}
+    for f in pathlib.Path("/proc").glob("[0-9]*/stat"):
+        with contextlib.suppress(OSError):
+            parents[int(f.parent.name)] = int(f.read_text().rsplit(")", 1)[1].split()[1])
+    mine = {SERVICES[base]}
+    while more := {c for c, p in parents.items() if p in mine} - mine:
+        mine |= more
+    out = []
+    for pid in mine:
+        with contextlib.suppress(OSError):
+            out.append(round(int(next(z for z in pathlib.Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines() if z.startswith("Pss:")).split()[1]) / 1024))
+    return sorted(out, reverse=True)
 
 
 def spread(z, digits=1) -> dict:
@@ -283,10 +308,11 @@ def one(name: str, home, a, cpus) -> dict:
         while not isinstance(z := said.get(timeout=60), dict):
             pass
         p.join(10)
+        used = memory(base)
     if "failed" in z:
         return dict(failed=z["failed"])
     out = felt(z, calls)
-    out.update(refused=refused, ticks=first_ticks(tmp / "ticks.json"))
+    out.update(refused=refused, memory_mb=used, ticks=first_ticks(tmp / "ticks.json"))
     shutil.rmtree(tmp, ignore_errors=True)
     if look and (f := look / "stalls.json").is_file():
         out["inside"] = seen(json.loads(f.read_text()), calls)
