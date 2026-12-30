@@ -44,6 +44,7 @@ elif a[0] == "exec" and a[1] == "apex-rc-game-1":
 elif a[0] == "exec":
     log("measures " + a[a.index("--out") + 1])
     time.sleep(float(os.environ.get("FAKE_MEASURES", 0.2)))
+    sys.exit(int(os.environ.get("FAKE_SAYS", 0)) if "--checks" not in a else 0)
 elif a[0] == "inspect":
     if gone:
         sys.exit(1)
@@ -248,10 +249,17 @@ def test_a_measurement_needs_a_game_that_runs(server, what):
 
 def test_a_measurement_while_nobody_plays(server):
     s = server((200, NOBODY))
-    r = s("measure.sh", s.new, "2", "1")
-    assert r.returncode == 0, r
-    assert [z for z in s.log.splitlines() if z.startswith("measures")] == [f"measures /data/{n}.json" for n in ("checks", "race-1", "race-2")]
+    r = s("measure.sh", s.new)
+    assert r.returncode == 0 and "complete and within its limits" in r.stdout, r
+    assert [z for z in s.log.splitlines() if z.startswith("measures")] == [f"measures /data/{n}.json" for n in ("checks", "race-1", "race-2", "race-3")]
     assert s.log.endswith("rm apex-measure-proxy apex-measure\n")
+
+
+@pytest.mark.parametrize("says, rounds, code, text", [("1", "3", 1, "not within its limits"), ("2", "3", 2, "INCOMPLETE"), ("137", "3", 2, "INCOMPLETE"), ("0", "2", 2, "Only 2 of 3 rounds")])
+def test_a_measurement_that_is_not_good_or_not_complete(server, says, rounds, code, text):
+    s = server((200, NOBODY))
+    r = s("measure.sh", s.new, rounds, FAKE_SAYS=says)
+    assert r.returncode == code and text in r.stdout, r
 
 
 @pytest.mark.parametrize("then", [(200, PLAYING), None, (200, '{"ready": true}')], ids=["playing", "nothing in time", "no such field"])
@@ -269,4 +277,4 @@ def test_a_rehearsal_only_where_there_is_no_game(server):
     assert "nothing was done" in s("measure.sh", s.new, "1", "1", APEX_ALONE="1").stderr and s.log == ""
     (s.fake / "no-container").touch()
     r = s("measure.sh", s.new, "1", "1", APEX_ALONE="1")
-    assert r.returncode == 0 and "measures /data/race-1.json" in s.log, r
+    assert r.returncode == 2 and "measures /data/race-1.json" in s.log and "Only 1 of 3" in r.stdout, r

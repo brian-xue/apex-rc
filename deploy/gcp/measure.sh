@@ -3,6 +3,7 @@
 # proxy. The game stays as it is. This runs only while the game itself says that nobody plays, and ends as soon as somebody does, or as the game does not answer clearly.
 # Takes the rounds, and about eight minutes more.
 #   measure.sh <commit> [rounds] [minutes]     3 rounds of 10 minutes, if you do not say. What came out is in /srv/apex-rc/measured
+# Ends with 0 if everything is complete and within its limits, with 1 if something is over a limit, and with 2 if something is missing: then it says nothing about the computer.
 set -euo pipefail
 
 ROOT=${APEX_ROOT:-/srv/apex-rc}
@@ -59,8 +60,8 @@ away() {
 }
 
 main() {
-  local commit=$1 rounds=${2:-3} minutes=${3:-10} source=$ROOT/measured/source to k good=0
-  [[ $commit =~ ^[0-9a-f]{40}$ ]] || { sed -n '2,5s/^# \{0,1\}//p' "$0"; exit 1; }
+  local commit=$1 rounds=${2:-3} minutes=${3:-10} source=$ROOT/measured/source to k worst=0
+  [[ $commit =~ ^[0-9a-f]{40}$ ]] || { sed -n '2,6s/^# \{0,1\}//p' "$0"; exit 1; }
   exec 9>"$ROOT/.updating"
   flock 9 # an update waits until this is over
   look
@@ -90,20 +91,28 @@ main() {
     -e APEX_HOST=localhost -v "$source/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11.9-alpine >/dev/null
   sleep 2
 
-  measure() { # <name> <arguments>. Each time everything is started anew
+  measure() { # <name> <arguments>. Each time everything is started anew. -> 0, 1 or 2 as above
     local name=$1 code=0
     shift
     printf '\n== %s\n' "$name"
     while_nobody_plays docker exec "$NAME" python -m tools.measure_sessions --port 8017 --proxy 443 --home /data --out "/data/$name.json" "$@" || code=$?
-    docker cp -q "$NAME:/data/$name.json" "$to/" || return 1
+    docker cp -q "$NAME:/data/$name.json" "$to/" || code=2
+    [ $code -le 1 ] || code=2
     return $code
   }
-  measure checks --checks || good=1
+  counts() { [ "$1" -le $worst ] || worst=$1; }
+  measure checks --checks || counts $?
   for k in $(seq "$rounds"); do
-    measure "race-$k" --minutes "$minutes" ${APEX_LOOK:+--look} || good=1
+    measure "race-$k" --minutes "$minutes" ${APEX_LOOK:+--look} || counts $?
     [ -z "$CONTROL" ] || measure "without-ghosts-$k" --minutes "$minutes" --ghosts off || true
   done
-  printf '\n%s\n' "$([ $good = 0 ] && echo "Everything is within its limits." || echo "Not everything is within its limits.") See $to"
-  exit $good
+  echo
+  [ "$rounds" -ge 3 ] || { echo "Only $rounds of 3 rounds."; worst=2; }
+  case $worst in
+    0) echo "Everything is complete and within its limits. See $to" ;;
+    1) echo "Everything is complete, but not within its limits. See $to" ;;
+    *) echo "INCOMPLETE: this does not say whether there is room for two players. See $to" ;;
+  esac
+  exit $worst
 }
 main "$@"
