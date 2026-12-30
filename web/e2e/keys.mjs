@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright-core";
-import { drivesOn } from "./page.mjs";
+import { drivesOn, pause } from "./page.mjs";
 import { pageOf } from "./session.mjs";
 
 const url = process.argv[2] ?? "http://127.0.0.1:8017";
@@ -135,8 +135,9 @@ try {
   assert.ok(full > 23.9, `a long press reached only ${full}°`);
   // reset
   await p.keyboard.up("s");
-  await p.keyboard.press("Escape");
+  await pause(p);
   await p.getByRole("button", { name: "Menu" }).click();
+  await p.evaluate(() => { globalThis.driveOn = true; }); // for the races after this
   await p.getByRole("button", { name: "Settings" }).click();
   await p.getByRole("button", { name: "Reset to standard" }).click();
   assert.deepEqual(await kept(), { preset: "standard", steering: 1, release: 1, throttle: 1, brake: "immediate", progressive: false, own: null });

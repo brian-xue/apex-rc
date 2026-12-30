@@ -18,6 +18,14 @@ export async function drivesOn(p, pauses) {
   });
 }
 
+/** Pauses the race, and it stays paused: from here on, the next click decides. */
+export async function pause(p) {
+  await p.evaluate(() => { globalThis.driveOn = false; });
+  const paused = p.getByRole("heading", { name: "Paused" });
+  if (!(await paused.isVisible())) await p.keyboard.press("Escape"); // else the computer was too slow a moment ago, and Escape would drive on
+  await paused.waitFor();
+}
+
 export async function open() {
   const shots = process.env.SHOTS;
   const url = process.argv[2] ?? "http://127.0.0.1:8017";
@@ -32,11 +40,7 @@ export async function open() {
     shot: (n) => (shots ? p.screenshot({ path: `${shots}/${n}.png` }) : null),
     click: (name, o = {}) => p.getByRole("button", { name, ...o }).first().click(),
     driving: () => p.waitForFunction(() => carGame.game.newest?.phase === "driving", null, { timeout: 40000 }),
-    async pause() { // from here on, the next click decides
-      await p.evaluate(() => { globalThis.driveOn = false; });
-      await p.keyboard.press("Escape");
-      await p.getByRole("heading", { name: "Paused" }).waitFor();
-    },
+    pause: () => pause(p),
     async restart() {
       const id = await p.evaluate(() => carGame.game.newest.attempt);
       await p.keyboard.press("KeyR");
