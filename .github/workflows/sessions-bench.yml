@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        round: [1, 2, 3]
+        round: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,7 +49,7 @@ jobs:
           cc -O2 -pthread -o slower slower.c && { sudo ./slower "$share" "$core" & }
           { echo "threads $core, slowed by $share"; lscpu | grep 'Model name'; } | tee "$RUNNER_TEMP/root/measured/computer.txt"
           git config uploadpack.allowFilter true
-          APEX_ROOT="$RUNNER_TEMP/root" APEX_REPOSITORY="file://$GITHUB_WORKSPACE" APEX_CPUS="$core" deploy/gcp/measure.sh "$(git rev-parse HEAD)" 1 10
+          APEX_LOOK=1 APEX_ROOT="$RUNNER_TEMP/root" APEX_REPOSITORY="file://$GITHUB_WORKSPACE" APEX_CPUS="$core" deploy/gcp/measure.sh "$(git rev-parse HEAD)" 1 10
       - if: always()
         run: rm -rf "$RUNNER_TEMP/root/measured/source"
       - if: always()
