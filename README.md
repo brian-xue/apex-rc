@@ -71,13 +71,16 @@ After a race, *Compare laps* shows both cars on the road and speed, steering, ac
 
 One Python process owns the car and the clock and runs at 100 Hz. The browser sends inputs and draws; it decides nothing. The ghost is driven before the countdown, by the same code and rules, and then only played back.
 
+Around that process there is a service that talks to the browser, a builder that makes courses and ghosts, and a packer that writes laps and downloads. So nothing but the race itself takes time from a race, and when one of them fails, the race goes on.
+
 | Path | |
 | --- | --- |
 | `backend/adapters/pilot/` | the only code that imports the research project |
 | `backend/simulation/` | car, surfaces, controls, clock |
 | `backend/race/` | courses, checkpoints, rules, ghosts, recordings |
 | `backend/assist/` | driving assistance: what a good driver would do now, and who holds which control |
-| `backend/service/`, `backend/records/` | local HTTP and WebSocket service, lap database |
+| `backend/service/` | HTTP and WebSocket, the places for players, and the processes beside them |
+| `backend/records/` | lap database, packer |
 | `web/src/` | client: input, timeline, renderer, display |
 | `contracts/protocol.md` | what they say to each other |
 
