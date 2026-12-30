@@ -112,11 +112,13 @@ One in which something was missing looks better than it is. So before anything i
 
 - Both players drove for the whole ten minutes: at least 95 states a second, never 2 s without one, driving during at least 80 % of the time, and no connection that ended.
 - The simulations of both have written down every tick of which a state came, and they, the builder and the packer are the same processes as at the beginning.
-- Ghosts were made during at least half of the time, all of them are on the disk, and all got around the track.
+- Ghosts were made during at least half of the time, all of them are on the disk, and each is a whole lap that counts: it finished, it is valid, its recording is complete, and it has a lap time.
 - The memory of every process was measured each time, and every lap was saved.
 - There were three rounds.
 
-Otherwise it says INCOMPLETE and what is missing, and ends with 2. When something is over its limit, it ends with 1. The limits are the same as before. A state that never came counts as a late one now, which is stricter.
+Otherwise it says INCOMPLETE and what is missing, and ends with 2. When something is over its limit, it ends with 1. The limits are the same as before. A state that never came counts as a late one now, which is stricter. What is compared with a limit is not rounded: 2.0004 ms are more than 2 ms. The results before the measurement on the server were rounded to 0.01 ms (gaps to 0.1 ms) first.
+
+Nothing waits for ever. The simulations have 120 s to start, a race 180 s to be ready, a place that somebody leaves 30 s to be free, and a simulation that was killed 60 s to come back. All of the checks have 13 minutes, and a race has 6 more than it lasts. The script on the server allows two minutes more for each, 20 minutes for the build, and 90 minutes for everything. Whatever takes longer is named and ends with 2. Then the containers are removed, and updates can go on.
 
 ## Measure it on the server
 
@@ -125,7 +127,7 @@ deploy/gcp/apex.sh measure      # this commit, which must be on GitHub: the chec
 deploy/gcp/apex.sh measured     # how far it is, and its results
 ```
 
-It takes about 40 minutes. It builds the version beside the installed one and runs it in containers of its own, with laps of its own. It only begins when the game says that nobody plays. The game stays as it is and can be played: as soon as somebody begins, or the game gives no clear answer any more, the measurement ends. An update waits until it is over.
+It takes about 40 minutes. It builds the version beside the installed one and runs it in containers of its own, with laps of its own. It only begins when the game says that nobody plays. The game stays as it is and can be played: as soon as somebody begins, or the game gives no clear answer any more, the measurement ends. An update waits until it is over. Before it touches anything, it looks whether the server has the commands that it needs. All of them come with Debian or are installed by `startup.sh`. `jq` is not among them.
 
 On any computer: `uv run python -m tools.measure_sessions --help`.
 
