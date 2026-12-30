@@ -7,13 +7,16 @@ from __future__ import annotations
 
 import array
 import asyncio
+import collections
 import contextlib
 import gc
 import multiprocessing
 import os
 import pathlib
 import pickle
+import sys
 import threading
+import time
 import traceback
 from collections import deque
 from time import perf_counter
@@ -121,8 +124,38 @@ def measured(race, kept: dict):
                 pass
 
         race.tick = slower
+    if where := os.environ.get("APEX_SLOW"):
+        watch(race, pathlib.Path(where))
     race.work, race.late = Log(kept.setdefault("work", array.array("d"))), Log(kept.setdefault("late", array.array("d")))
     return race
+
+
+def watch(race, where: pathlib.Path, more_than_s=0.05):
+    """What does a tick do that takes much too long? Looks at the stack of the racing thread every 10 ms, and writes down what it sees in slow ticks."""
+    began, main, tick = [0.0], threading.get_ident(), race.tick
+
+    def ticking():
+        began[0] = perf_counter()
+        tick()
+        began[0] = 0.0
+
+    def look():
+        seen, of, t0 = [], 0.0, 0.0
+        while True:
+            time.sleep(0.01)
+            t = began[0]
+            if t and perf_counter() - t > more_than_s:
+                of, t0 = t, perf_counter() - t
+                seen.append("".join(traceback.format_stack(sys._current_frames()[main])[-7:]))
+            elif seen and t != of:
+                with where.open("a") as f:
+                    f.write(f"==== {race.track if hasattr(race, 'track') else race.id} tick {race.k} phase {race.phase}, at least {t0 * 1e3:.0f} ms, seen {len(seen)} times\n")
+                    for stack, n in collections.Counter(seen).most_common(4):
+                        f.write(f"-- {n} times\n{stack}")
+                seen = []
+
+    race.tick = ticking
+    threading.Thread(target=look, daemon=True).start()
 
 
 def write_down(name: str, kept: dict):

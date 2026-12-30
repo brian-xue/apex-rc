@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [burn, burn-ghosts, burn-worker, proposed, menus, check]
+        what: [stalls, stalls-fork]
         round: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,6 +66,8 @@ jobs:
             ghosts-worker) for n in 1 2 3 4; do run "ghosts-worker-$n" --races $n --also ghosts --prepare worker; done ;;
             shared) for n in 2 4; do run "shared-$n" --races $n --layout shared; done; for n in 1 2; do run "ghosts-shared-$n" --races $n --also ghosts --layout shared --prepare worker; done ;;
             beside) run menus-2 --races 2 --also menus; for n in 1 2; do run "build-$n" --races $n --also build; done ;;
+            stalls) export APEX_SLOW=$PWD/results/slow.txt; for n in 4 6; do run "stalls-spawn-$n" --races $n --save aside; done ;;
+            stalls-fork) export APEX_SLOW=$PWD/results/slow.txt; for n in 4 6; do run "stalls-forkserver-$n" --races $n --save aside --start forkserver; done ;;
             burn) for n in 2 3 4 6; do run "burn-steady-$n" --races $n --burn "$burn" --save aside; done ;;
             burn-ghosts) for n in 2 3 4; do run "burn-ghosts-builder-$n" --races $n --also ghosts --burn "$burn" --save aside; done ;;
             burn-worker) for n in 2 3 4; do run "burn-ghosts-worker-$n" --races $n --also ghosts --prepare worker --burn "$burn"; done ;;
