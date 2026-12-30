@@ -35,6 +35,7 @@ from time import perf_counter
 import numpy as np
 
 from .bot import Bot, http
+from .complete import lap
 
 LINUX = sys.platform == "linux"
 FRESH = ("Hockenheim", "Melbourne", "Montreal", "Nuerburgring", "Sepang", "Shanghai", "Silverstone", "Sochi", "Spa", "YasMarina", "Zandvoort", "Oschersleben")
@@ -97,8 +98,10 @@ def inside(port: int):
     laps = []
 
     def find():
-        if not laps and (f := next((data_dir() / "ghosts").glob("[!.]*"), None)):
-            laps.append(unpack(f.read_bytes()))
+        for f in [] if laps else (data_dir() / "ghosts").glob("[!.]*"):
+            if not lap((z := unpack(f.read_bytes()))[1]):  # only one that counts may be saved as one that counts
+                laps.append(z)
+                break
 
     find()  # now, if there is one: later it is a disturbance of its own
 

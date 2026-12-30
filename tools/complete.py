@@ -6,6 +6,7 @@ Every function gives the problems it has found, in words. None: it is all there.
 from __future__ import annotations
 
 import contextlib
+import math
 import pathlib
 import sqlite3
 import time
@@ -38,7 +39,7 @@ def took_part(who: str, z: dict, since: float, until: float, log: dict | None) -
     if (silence := float(np.diff(t).max())) > SILENCE_S:
         out.append(f"{who}: no state for {silence:.1f} s")
     if (driving := 100 * float((c[:, 2] >= 0).mean())) < DRIVING_PERCENT:
-        out.append(f"{who}: drove during {driving:.0f} % of the time, but {DRIVING_PERCENT} % are the least")
+        out.append(f"{who}: drove during {driving:.1f} % of the time, but {DRIVING_PERCENT} % are the least")
     if any((np.diff(c[c[:, 1] == r][:, 2]) <= 0).any() for r in np.unique(c[:, 1])):
         out.append(f"{who}: states came twice, or in the wrong order")
     if log is None:
@@ -59,6 +60,20 @@ def helped(before: dict, after: dict, places: Iterable[int], helpers: Iterable[s
     return out + [f"the {name} has ended and was started again" for name in helpers if before[name] != after[name] or not after[name]]
 
 
+def lap(about: dict) -> str | None:
+    """Why this recording is not a whole lap that counts. None: it is one."""
+    time_ = about.get("lap_time")
+    if about.get("outcome") != "finished":
+        return f"it did not finish: {about.get('outcome')}"
+    if about.get("valid") is not True:
+        return f"it does not count: {about.get('reason')}"
+    if about.get("complete") is not True:
+        return "its recording is not complete"
+    if isinstance(time_, bool) or not isinstance(time_, int | float) or not math.isfinite(time_) or time_ <= 0:
+        return f"it has no lap time: {time_}"
+    return None
+
+
 def ghosts(made: list, failed: list, new: list[pathlib.Path], since: float, until: float) -> list[str]:
     """``made``: from when to when each was made. ``new``: their files."""
     out = [f"a ghost could not be made: {why}" for why in failed[:3]]
@@ -67,13 +82,13 @@ def ghosts(made: list, failed: list, new: list[pathlib.Path], since: float, unti
         s, e = max(s, at), min(e, until)
         seconds, at = seconds + max(0.0, e - s), max(at, e)
     if (percent := 100 * seconds / (until - since)) < GHOSTS_PERCENT:
-        out.append(f"ghosts were made during {percent:.0f} % of the time, but {GHOSTS_PERCENT} % are the least")
+        out.append(f"ghosts were made during {percent:.1f} % of the time, but {GHOSTS_PERCENT} % are the least")
     if len(new) != len(made):
         out.append(f"{len(made)} ghosts were made, but {len(new)} are on the disk")
     for f in new:
         try:
-            if not unpack(f.read_bytes())[1].get("valid"):
-                out.append(f"ghost {f.name} did not get around the track")
+            if why := lap(unpack(f.read_bytes())[1]):
+                out.append(f"ghost {f.name}: {why}")
         except ValueError as e:
             out.append(f"ghost {f.name}: {e}")
     return out

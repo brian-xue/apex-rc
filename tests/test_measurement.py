@@ -89,23 +89,61 @@ def recording(tmp_path_factory):
     from backend.race.recording import COLUMNS, pack
 
     table = np.zeros((30, len(COLUMNS)))
-    return lambda attempt, replay, outcome="finished", valid=True: pack(table, dict(attempt=attempt, id=replay, outcome=outcome, valid=valid))
+    return lambda attempt, replay, outcome="finished", valid=True, **more: pack(table, dict(attempt=attempt, id=replay, outcome=outcome, valid=valid, **more))
+
+
+WHOLE = dict(outcome="finished", valid=True, complete=True, lap_time=61.2)
+
+
+@pytest.mark.parametrize("change, why", [
+    (dict(outcome="wall"), "did not finish: wall"),
+    (dict(outcome="fault"), "did not finish: fault"),
+    (dict(outcome="gave_up"), "did not finish: gave_up"),
+    (dict(outcome=None), "did not finish"),
+    (dict(valid=False, reason="off_track"), "does not count: off_track"),
+    (dict(valid=None), "does not count"),
+    (dict(valid="true"), "does not count"),
+    (dict(complete=False), "recording is not complete"),
+    (dict(complete=None), "recording is not complete"),
+    *((dict(lap_time=t), "no lap time") for t in (None, 0, -1.0, float("nan"), float("inf"), True, "61.2")),
+])
+def test_only_a_whole_lap_that_counts_is_a_ghost(tmp_path, recording, change, why):
+    def problems(**about):
+        (tmp_path / "x").write_bytes(recording("", "x", **about))
+        return complete.ghosts([(0, 60)], [], [tmp_path / "x"], 0, 100)
+
+    assert problems(**WHOLE) == []
+    (one,) = problems(**dict(WHOLE, **change))
+    assert why in one, one
+    without = {k: v for k, v in dict(WHOLE, reason=None).items() if k not in change}
+    assert complete.lap(without), "what is not said does not count either"
+
+
+def test_ghosts_as_the_game_describes_them():
+    """This check and the game use the same words."""
+    from backend.race.attempt import Attempt, Event
+    from backend.race.course import load
+    for outcome in ("wall", "fault", "gave_up"):
+        a = Attempt(load("Austin"), Event("Austin", "forward", 1.0))
+        a._end(outcome)
+        assert complete.lap(a.summary()) == f"it did not finish: {outcome}"
 
 
 def test_ghosts(tmp_path, recording):
     def files(*valid):
         for k, v in enumerate(valid):
-            (tmp_path / f"{k}").write_bytes(recording("", f"{k}", valid=v))
+            (tmp_path / f"{k}").write_bytes(recording("", f"{k}", **dict(WHOLE, valid=v)))
         return [tmp_path / f"{k}" for k in range(len(valid))]
 
     ask = lambda made, failed=(), new=None: complete.ghosts(made, list(failed), files(*[True] * len(made)) if new is None else new, 0, 100)  # noqa: E731
     assert ask([(10, 40), (50, 75)]) == []
-    assert "during 49 %" in ask([(10, 40), (50, 69)])[0]
-    assert "during 30 %" in ask([(10, 40), (10, 40)])[0]  # the same time twice is no more
-    assert "during 45 %" in ask([(10, 40), (85, 130)])[0]  # nor is what came after the end
+    assert "during 49.0 %" in ask([(10, 40), (50, 69)])[0]
+    assert "during 30.0 %" in ask([(10, 40), (10, 40)])[0]  # the same time twice is no more
+    assert "during 45.0 %" in ask([(10, 40), (85, 130)])[0]  # nor is what came after the end
     assert "could not be made: x" in ask([(0, 60)], ["x"])[0]
     assert "0 are on the disk" in ask([(0, 60)], new=[])[0]
-    assert "did not get around" in ask([(0, 60)], new=files(False))[0]
+    assert "during 50.0 %" in ask([(0, 49.99)])[0] and ask([(0, 50)]) == []
+    assert "does not count" in ask([(0, 60)], new=files(False))[0]
     (tmp_path / "0").write_bytes(b"cut off")
     assert "damaged" in ask([(0, 60)], new=[tmp_path / "0"])[0]
 
