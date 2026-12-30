@@ -134,7 +134,9 @@ update() {
   fi
   [ "$1" != passed ] || echo "$commit" >"$ROOT/passed"
   change "$commit" "$before"
-  [ ! -f deploy/gcp/update.sh ] || install -m 0755 deploy/gcp/update.sh "$ROOT/update.sh"
+  if [ -f deploy/gcp/update.sh ] && { [ -z "$before" ] || ! git merge-base --is-ancestor "$commit" "$before"; }; then # an older version leaves this script as it is: its own may not know the way back
+    install -m 0755 deploy/gcp/update.sh "$ROOT/update.sh"
+  fi
   tidy "$commit"
   echo "$commit runs. Before it: $(cat "$ROOT/previous" 2>/dev/null || echo nothing)"
 }

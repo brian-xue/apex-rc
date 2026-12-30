@@ -36,6 +36,7 @@ runs "$good"
 say "Forward, back without a build, and forward again"
 git checkout -q --detach "$good"
 echo >>deploy/Caddyfile
+echo '# a newer script' >>deploy/gcp/update.sh
 next=$(commit 'Something new')
 deploy/gcp/update.sh "$next"
 runs "$next"
@@ -43,6 +44,11 @@ SECONDS=0
 deploy/gcp/update.sh back
 echo "back after $SECONDS s"
 runs "$good"
+deploy/gcp/update.sh back
+runs "$next"
+deploy/gcp/update.sh "$good" # an older version by hand does not bring its older script along
+runs "$good"
+tail -1 "$APEX_ROOT/update.sh" | grep -q "a newer script"
 deploy/gcp/update.sh back
 runs "$next"
 
