@@ -5,6 +5,8 @@
 #   deploy/gcp/apex.sh deploy      builds and starts the current commit, which must be on GitHub. Not while somebody plays, unless you add --now
 #   deploy/gcp/apex.sh back        starts the version that ran before, without a build. Also with --now
 #   deploy/gcp/apex.sh auto on     from now on, the VM brings itself to every version of main that has passed CI. auto off ends that
+#   deploy/gcp/apex.sh measure [commit] [rounds] [minutes]    has the VM room for two players with this version? Beside the game, never on its laps, and only while nobody plays
+#   deploy/gcp/apex.sh measured [folder]                       how far that is, and its results
 #   deploy/gcp/apex.sh status | session [minutes] | export [folder] | ssh [command] | stop | start | cleanup
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -118,6 +120,23 @@ auto() { # what it did: apex.sh ssh "sudo journalctl -u apex-rc-update"
   remote "sudo /srv/apex-rc/update.sh $1"
 }
 
+measure() { # [commit] [rounds] [minutes]. It goes on when this computer is gone
+  local commit
+  commit=$(git rev-parse "${1:-HEAD}")
+  installed
+  remote "sudo install -m 0755 /dev/stdin /srv/apex-rc/measure.sh" <deploy/gcp/measure.sh
+  remote "sudo systemd-run --collect --unit apex-rc-measure --setenv APEX_REPOSITORY=$REPOSITORY /srv/apex-rc/measure.sh $commit ${2:-3} ${3:-10}"
+  echo "To look: deploy/gcp/apex.sh measured. To end it: deploy/gcp/apex.sh ssh 'sudo systemctl stop apex-rc-measure'"
+}
+
+measured() { # [folder]
+  local to=${1:-$SETTINGS/measured}
+  mkdir -p "$to"
+  remote "sudo journalctl -u apex-rc-measure -o cat -n 60 --no-pager; systemctl is-active apex-rc-measure || true"
+  remote "sudo tar -C /srv/apex-rc/measured --exclude ./source -cz ." | tar -xz -C "$to"
+  echo "Results: $to"
+}
+
 status() {
   echo "https://$(host)"
   echo "VM, configured end, action, end as Compute Engine has set it: $(stops)"
@@ -154,11 +173,11 @@ cleanup() {
 what=${1:-}; [ $# -gt 0 ] && shift
 case $what in
   create) create ;;
-  password | deploy | back | auto | status | cleanup) ours; "$what" "$@" ;;
+  password | deploy | back | auto | measure | measured | status | cleanup) ours; "$what" "$@" ;;
   export) ours; export_ "$@" ;;
   session) ours; remote "sudo docker exec apex-rc-game-1 car-game session --minutes ${1:-120}" ;;
   ssh) ours; if [ $# -gt 0 ]; then remote "$*"; else g compute ssh "$NAME" --zone "$ZONE" --tunnel-through-iap; fi ;;
   stop) ours; g compute instances stop "$NAME" --zone "$ZONE" ;;
   start) ours; g compute instances start "$NAME" --zone "$ZONE"; stops ;;
-  *) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 1 ;;
+  *) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 1 ;;
 esac

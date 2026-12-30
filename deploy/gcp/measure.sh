@@ -46,6 +46,7 @@ main() {
   flock 9 # an update waits until this is over
   if playing; then die "Somebody plays, so nothing was done."; fi
   trap away EXIT
+  trap 'exit 143' TERM INT # so that it also cleans up when it is stopped
   away
 
   mkdir -p "$ROOT/measured"
