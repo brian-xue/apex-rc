@@ -5,7 +5,7 @@
 // --awdl "0 2": macOS only. In these rounds the radio of this Mac also serves AWDL (what AirDrop and Handoff use), as it does by itself now and then. No setting is changed, and it ends with the round.
 // --page folder: the page comes from this build, and everything else from --url. So a change of the page can be tried with a deployed game that does not have it. Not for a game on this computer: Chrome does not let such a page connect to it.
 // No lap is ever finished here: a race that is left saves nothing on the server. The car keeps to what the driving help says, so it needs --assist steering or coach.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
@@ -18,6 +18,9 @@ const { positionals: [out = "cold.json"], values: o } = parseArgs({ allowPositio
 const folder = o.profile || mkdtempSync(join(tmpdir(), "apex-cold-"));
 const context = await chromium.launchPersistentContext(folder, { channel: "chrome", headless: o.headless, args: ["--enable-gpu", "--use-angle=metal", "--mute-audio"], viewport: { width: 1470, height: 840 }, deviceScaleFactor: 2 });
 const at = new URL(o.url), problems = [];
+/** Is the lock screen on? Playwright keeps the page drawing behind it, but then no display shows what is recorded. */
+const isLocked = () => process.platform === "darwin" && /"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(spawnSync("ioreg", ["-n", "Root", "-d1"], { encoding: "utf8" }).stdout ?? "");
+const locked = isLocked();
 if (process.env.SESSION) await context.addCookies([{ name: "__Host-apex", value: readFileSync(process.env.SESSION, "utf8").trim(), domain: at.hostname, path: "/", secure: true, httpOnly: true, sameSite: "Lax" }]);
 
 /** Runs in the page before anything of the game: what the browser, the graphics and the connection do, each with its time. */
@@ -131,7 +134,9 @@ try {
   const zeros = events.filter((e) => e.name === "cold").map((e) => e.ts / 1000 - e.args.data.startTime), shown = events.filter((e) => e.name === "Display::FrameDisplayed").map((e) => e.ts / 1000).sort((a, b) => a - b);
   parts.forEach((p, i) => { p.shown = shown.map((t) => +(t - zeros[i]).toFixed(3)).filter((t) => t > 0 && t < (p.end ?? Infinity)); });
   if (await page.evaluate(() => carGame.game.running && document.querySelector(".overlay").hidden)) { await page.keyboard.press("Escape"); await page.locator(".overlay button", { hasText: /menu/i }).click(); await page.waitForTimeout(300); }
-  writeFileSync(out, JSON.stringify({ about: { ...o, fresh: !o.profile, when: new Date().toISOString() }, rounds, parts }));
+  const hidden = locked || isLocked();
+  if (hidden) console.log("The screen was locked: nobody could see these pictures, so do not judge by them how even they are.");
+  writeFileSync(out, JSON.stringify({ about: { ...o, fresh: !o.profile, locked: hidden, when: new Date().toISOString() }, rounds, parts }));
   console.log(out, rounds.map((r) => r.name).join(" "), "problems:", problems.length ? problems : "none");
 } finally {
   radio?.kill();

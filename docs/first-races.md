@@ -30,7 +30,7 @@ The same races, first 30 s:
 
 The connection was as bad after as before. The difference in the 95 % of the input delay comes from one race with silences of up to 0.3 s, not from the fix.
 
-Without AWDL, six races before and four after: input to picture 53 to 56 ms (middle) and 62 to 64 ms (95 %) before, 54 to 56 and 62 to 64 ms after. Played on the same computer: 34 to 39 and 42 to 45 ms before, 35 to 37 and 43 to 45 ms after. No picture was guessed that would not have stood still before.
+Without AWDL, on the server, input to picture was 53 to 55 ms (middle) and 62 to 64 ms (95 %) in six races before, and 52 to 54 and 61 to 63 ms in two after. No picture is guessed that would not have stood still before.
 
 **How good is the guess?** In 38 laps driven by people, the car after 90 ms is 11 mm from where the guess puts it (middle), 29 mm in 95 % and 67 mm in 99 % of the cases. That is 0.7, 2 and 4 px. Standing still, as before, it is 0.6 m, 1.3 m and 1.8 m. The test driver above drives calmly, so its numbers are better than a person's will be.
 
@@ -54,7 +54,6 @@ Jerks in the first 1, 3, 5, 10, 30 s, and after the first 10 s. Races of the pag
 | | Where | AWDL | 1 s | 3 s | 5 s | 10 s | 30 s | after |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1. First race, new browser | server | off | 0 | 0 | 0 | 0 | 0 | 0 |
-| | server | off | 0 | 0 | 0 | 0 | 0 | 0 |
 | | server | off | 0 | 0 | 0 | 0 | 6 | 10 |
 | | server | off | 1 | 5 | 8 | 14 | 14 | 0 |
 | | server | on, by itself | 22 | 62 | 104 | 215 | 625 | 422 |
@@ -63,13 +62,17 @@ Jerks in the first 1, 3, 5, 10, 30 s, and after the first 10 s. Races of the pag
 | | server | on, by itself | 8 | 30 | 52 | 107 | 315 | 208 |
 | 3. Another track, Montreal | server | off, then on | 0 | 0 | 0 | 0 | paused | |
 | 4. Page loaded again | server | on, by itself | 11 | 35 | 53 | 109 | 306 | 197 |
-| 1. First race, new browser, five times | Mac | – | 0 | 0 | 0 | 0 | 0 | 0 to 3 |
-| 2. Retry, three times | Mac | – | 0 | 0 | 0 | 0 to 2 | 0 to 2 | 0 |
-| 3. A track never prepared before, Spa | Mac | – | 0 | 0 | 0 | 0 | 0 | 0 |
-| 4. Page loaded again | Mac | – | 0 | 0 | 0 | 0 | 0 | 0 |
-| 5. Server with nothing cached, used browser | Mac | – | 0 | 0 | 0 | 0 | 0 | 0 |
-| the same, retry | Mac | – | 0 | 0 | 0 | 0 | 0 | 0 |
-| First race, new browser | Mac | switched on | 0 | 0 | 0 | 0 | 0 | 0 |
+| 1. First race, new browser | Mac | – | 0 | 0 | 0 | 0 | | |
+| 2. Retry | Mac | – | 0 | 0 | 0 | 0 | | |
+| 1. First race, new browser, five times † | Mac | – | 0 | 0 | 0 | 0 | 0 | 0 to 3 |
+| 2. Retry, three times † | Mac | – | 0 | 0 | 0 | 0 to 2 | 0 to 2 | 0 |
+| 3. A track never prepared before, Spa † | Mac | – | 0 | 0 | 0 | 0 | 0 | 0 |
+| 4. Page loaded again † | Mac | – | 0 | 0 | 0 | 0 | 0 | 0 |
+| 5. Server with nothing cached, used browser † | Mac | – | 0 | 0 | 0 | 0 | 0 | 0 |
+| the same, retry † | Mac | – | 0 | 0 | 0 | 0 | 0 | 0 |
+| First race, new browser † | Mac | switched on | 0 | 0 | 0 | 0 | 0 | 0 |
+
+† **With the lock screen on.** These races were recorded after the Mac had locked itself. Chrome went on drawing 60 pictures a second, and arrival of the states, ticks and script times count as they are. But nobody could have seen these pictures, so they are weaker evidence for how even the picture is. The two rows without the mark, 11 s after GO each, were recorded before, like everything from the server in this table and all of *Before and after*. Six races of the page with the fix, two on the Mac and four on the server without AWDL, had the lock screen on, too: no jerks in any.
 
 On the Mac the log was not compared with each race, as AWDL makes no difference there (last row).
 
@@ -97,7 +100,7 @@ A web page cannot switch it off or see it.
 
 ## Not measured
 
-Whether the race that was first noticed to shake had this cause cannot be proved afterwards. Other browsers, Macs and networks were not measured, nor a cold server on the VM itself, because that would have meant restarting the game. Here no lap was finished, so what happens while a lap is being saved is not part of it.
+Whether the race that was first noticed to shake had this cause cannot be proved afterwards. The races marked † should be repeated with the screen unlocked. Other browsers, Macs and networks were not measured, nor a cold server on the VM itself, because that would have meant restarting the game. Here no lap was finished, so what happens while a lap is being saved is not part of it.
 
 ## Measure it again
 
@@ -108,6 +111,8 @@ node web/e2e/cold.mjs out.json --rounds "Shanghai retry Spa reload"     # a new 
 node web/e2e/cold.mjs awdl.json --rounds "Shanghai retry" --awdl "0"     # the first race with AWDL on, macOS only
 uv run python -m tools.cold out.json awdl.json
 ```
+
+The recorder says so if the Mac is locked.
 
 `--page <folder>` takes the page from a local build and everything else from the deployed server. That is how the fix was measured without deploying it. When AWDL was on:
 
