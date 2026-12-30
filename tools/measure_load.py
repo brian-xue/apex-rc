@@ -40,6 +40,7 @@ from .complete import lap
 LINUX = sys.platform == "linux"
 FRESH = ("Hockenheim", "Melbourne", "Montreal", "Nuerburgring", "Sepang", "Shanghai", "Silverstone", "Sochi", "Spa", "YasMarina", "Zandvoort", "Oschersleben")
 LEVEL = dict(level="normal")
+READY_S = 120  # until the first simulation of a fresh service has come up
 AROUND_S = 0.25  # a gap belongs to an operation when it begins between its start and this long after its end
 
 
@@ -270,12 +271,15 @@ def served(home, a, ticks: pathlib.Path, look: pathlib.Path | None = None, port:
     p = subprocess.Popen([*pin, sys.executable, "-c", f"from tools.measure_load import inside; inside({port})"], env=env)
     base = f"http://127.0.0.1:{port}"
     try:
-        for _ in range(1200):
+        end = time.monotonic() + READY_S
+        while True:
             with contextlib.suppress(OSError):
                 if http(base, "/v1/ready")["ready"]:
                     break
             if p.poll() is not None:
                 raise SystemExit("the service has ended")
+            if time.monotonic() > end:
+                raise SystemExit(f"the service was not ready after {READY_S} s")
             time.sleep(0.1)
         SERVICES[base] = p.pid
         yield base

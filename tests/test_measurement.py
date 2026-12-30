@@ -1,16 +1,22 @@
 """A measurement that is not complete says so. Else a race in which somebody was missing, or of which half was not written down, would pass as a good one."""
 
+import argparse
+import asyncio
 import contextlib
 import dataclasses
+import http.server
 import json
 import pathlib
 import sqlite3
+import sys
+import threading
+import time
 
 import numpy as np
 import pytest
 
-from tools import complete
-from tools.measure_sessions import LIMITS, felt, shown, ticks, verdict
+from tools import complete, measure_sessions
+from tools.measure_sessions import LIMITS, at_most, felt, shown, ticks, until, verdict
 
 T0, SECONDS = 1000.0, 60.0
 
@@ -125,6 +131,97 @@ def test_memory_is_not_rounded_on_the_way(monkeypatch):
     monkeypatch.setattr(measure_load.pathlib.Path, "read_text", lambda self: files[str(self)])
     monkeypatch.setitem(measure_load.SERVICES, "x", 7)
     assert measure_load.memory("x") == [2048400 / 1024] and 2000 < sum(measure_load.memory("x")) < 2000.5
+
+
+# ---------------------------------------------------------------- nothing waits for ever
+def test_whoever_waits_says_for_what_and_gives_up():
+    t, asked = time.monotonic(), []
+    with pytest.raises(TimeoutError, match="the place took more than 0.3 s"):
+        asyncio.run(until("the place", 0.3, lambda: asked.append(1)))
+    assert len(asked) > 2 and time.monotonic() - t < 2
+    asyncio.run(until("the place", 0.3, lambda: True))
+
+
+@pytest.mark.parametrize("wait", [lambda: time.sleep(20), lambda: asyncio.run(asyncio.sleep(20)), lambda: asyncio.run(until("x", 20, lambda: False))], ids=["asleep", "in asyncio", "in a thread"])
+def test_all_of_it_has_an_end(wait):
+    t = time.monotonic()
+    with pytest.raises(SystemExit, match="the measurement took more than 0.4 s"), at_most(0.4):
+        wait()
+    assert time.monotonic() - t < 3
+    time.sleep(0.5)  # and then it is really over
+    with at_most(0.2):
+        pass
+    time.sleep(0.3)
+
+
+class Stuck(http.server.BaseHTTPRequestHandler):
+    """A game of which one part never comes: ``path`` -> what it says for ever."""
+    says = {}
+
+    def do_GET(self):
+        code, z = next((z for p, z in self.says.items() if self.path.startswith(p)), (404, {}))
+        self.send_response(code)
+        self.end_headers()
+        self.wfile.write(json.dumps(z).encode())
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.do_GET()
+
+    def log_message(self, *_):
+        pass
+
+
+@pytest.fixture
+def stuck():
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Stuck)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{s.server_port}"
+    s.shutdown()
+
+
+UP, DOWN = dict(places=[1, 2], up=[True, True], builder=3, packer=4), dict(places=[1, 2], up=[True, False], builder=3, packer=4)
+
+
+@pytest.mark.parametrize("wait, says, text", [
+    ("START_S", {"/v1/measure/processes": (200, DOWN)}, "until all simulations had started, it took more than 0.5 s"),
+    ("PREPARED_S", {"/v1/measure/processes": (200, UP), "/v1/attempts": (200, dict(attempt="a", status="preparing"))}, "a race was not ready after 0.5 s"),
+    (None, {"/v1/measure/processes": (200, UP), "/v1/attempts": (200, dict(attempt="a", status="preparing"))}, "the measurement took more than 2 s"),
+])
+def test_a_measurement_that_gets_stuck_is_incomplete(stuck, tmp_path, monkeypatch, capsys, wait, says, text):
+    """It says what it has waited for, leaves a result that says so too, ends with 2, and cleans up behind itself."""
+    gone = []
+
+    @contextlib.contextmanager
+    def served(home, *_, **__):
+        try:
+            yield stuck
+        finally:
+            gone.append(home)
+
+    monkeypatch.setattr(Stuck, "says", says)
+    monkeypatch.setattr(measure_sessions, "served", served)
+    if wait:
+        monkeypatch.setattr(measure_sessions, wait, 0.5)
+    monkeypatch.setattr("sys.argv", ["x", "--checks", "--out", str(tmp_path / "out.json"), *([] if wait else ["--at-most", "2"])])
+    t = time.monotonic()
+    with pytest.raises(SystemExit) as e:
+        measure_sessions.main()
+    out = json.loads((tmp_path / "out.json").read_text())
+    assert e.value.code == 2 and out["complete"] is False and out["verdict"] == [] and any(text in p for p in out["problems"]), out
+    assert "INCOMPLETE" in capsys.readouterr().out and time.monotonic() - t < 10
+    assert len(gone) == 1 and not gone[0].exists()
+
+
+def test_a_service_that_never_gets_ready(monkeypatch, tmp_path):
+    from tools import measure_load
+    monkeypatch.setattr(measure_load, "READY_S", 0.5)
+    monkeypatch.setattr(measure_load, "http", lambda *_: dict(ready=False))
+    real, started = measure_load.subprocess.Popen, []
+    monkeypatch.setattr(measure_load.subprocess, "Popen", lambda *a, **k: started.append(real([sys.executable, "-c", "import time; time.sleep(60)"])) or started[0])
+    with pytest.raises(SystemExit, match="not ready after 0.5 s"), measure_load.served(tmp_path, argparse.Namespace(server_cpus=""), tmp_path / "t.json"):
+        pass
+    assert started[0].poll() is not None  # and it does not go on without anybody
 
 
 def test_processes_that_ended():

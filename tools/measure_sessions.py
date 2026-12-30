@@ -9,7 +9,7 @@ The people are programs, each in a process of its own on this same computer, so 
 
 A state is late when it comes more than 15 ms after the best of the last 200: then its picture is drawn without it. One that never came counts as late, too.
 
-Limits are compared with what was measured, unrounded. Only what is printed is rounded.
+Limits are compared with what was measured, unrounded. Only what is printed is rounded. No wait is without an end: when something takes too long, that is said, and nothing is left running.
 
 A result only counts when it is complete: both drove all the time for at least ten minutes, every tick was written down, ghosts were made during at least half of the time, and
 nothing ended on its own (tools/complete.py). Else this says INCOMPLETE and what is missing, and ends with 2. With 1 it ends when something is over its limit.
@@ -50,6 +50,8 @@ from .bot import Bot
 from .measure_load import FRESH, LINUX, memory, served
 
 TRACKS = ("Austin", "Spielberg", "Monza", "Budapest")  # one for each race
+START_S, PREPARED_S, FREED_S, BACK_S, BACKUP_S = 120, 180, 30, 60, 120  # how long to wait: for all simulations at the start, a race that is prepared, a place that gets free, a simulation that was killed, a backup
+CHECKS_S, MORE_S = 13 * 60, 6 * 60  # for all of the checks, and for a race beside its minutes. deploy/gcp/measure.sh allows two minutes more, so that this can still say what was wrong
 LIMITS = dict(tick_late_p99_ms=2, tick_late_max_ms=10, late_states_percent=0.1, pauses=0, first_ten_ticks_late_ms=10, gap_ms=30, refused_after_s=2, freed_after_s=10, memory_mb=2000)
 
 
@@ -61,9 +63,37 @@ def trusting():
 
 def ask(base, path, body=None, window="nobody"):
     r = urllib.request.Request(base + path, None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json", "X-Window": window})
-    with urllib.request.urlopen(r, timeout=300, context=trusting() if base.startswith("https") else None) as f:
+    with urllib.request.urlopen(r, timeout=120, context=trusting() if base.startswith("https") else None) as f:
         d = f.read()
         return json.loads(gzip.decompress(d) if f.headers.get("Content-Encoding") == "gzip" else d)
+
+
+async def until(what: str, seconds: float, done, pause_s: float = 0.05):
+    """Waits until ``done()``, but not for ever. It may take its time, and does so in a thread of its own."""
+    end = perf_counter() + seconds
+    while not await asyncio.to_thread(done):
+        if perf_counter() > end:
+            raise TimeoutError(f"{what} took more than {seconds:g} s")
+        await asyncio.sleep(pause_s)
+
+
+def all_up(near: str, what: str, seconds: float):
+    return until(what, seconds, lambda: all(ask(near, "/v1/measure/processes")["up"]))
+
+
+@contextlib.contextmanager
+def at_most(seconds: float):
+    """All of it together. When the time is over, whatever is going on ends here, and again after 45 s if the end does not come to an end."""
+    def over(*_):
+        raise SystemExit(f"the measurement took more than {seconds:g} s")  # not an Exception: nothing on the way takes it for its own, and asyncio lets it through
+
+    before = signal.signal(signal.SIGALRM, over)
+    signal.setitimer(signal.ITIMER_REAL, seconds, 45)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
 
 
 class Person:
@@ -77,6 +107,8 @@ class Person:
         t = perf_counter()
         a = (await asyncio.to_thread(ask, self.base, "/v1/attempts", dict(track=self.track, handling="simcade", opponent=dict(level="normal")), self.window))["attempt"]
         while (s := await asyncio.to_thread(ask, self.base, f"/v1/attempts/{a}", None, self.window))["status"] == "preparing":
+            if perf_counter() - t > PREPARED_S:
+                raise TimeoutError(f"a race was not ready after {PREPARED_S} s")
             await asyncio.sleep(0.1)
         if s["status"] != "ready":
             raise RuntimeError(s["text"])
@@ -390,13 +422,12 @@ def checks(base: str, near: str, home: pathlib.Path, laps: int) -> dict:
             await b.sees("driving")
         with beside("records, and downloads of laps"):
             for replay in [z["replay"] for z in (await asyncio.to_thread(ask, base, "/v1/results"))["results"] if z["replay"]][:5]:
-                await asyncio.to_thread(lambda r=replay: urllib.request.urlopen(f"{near}/v1/results/{r}/telemetry").read())
+                await asyncio.to_thread(lambda r=replay: urllib.request.urlopen(f"{near}/v1/results/{r}/telemetry", timeout=60).read())
                 out["downloads"] = out.get("downloads", 0) + 1
         with beside("a window closes, and its place is free"):
             b.ws.transport.abort()
             t = perf_counter()
-            while (await asyncio.to_thread(order, "c"))[0] != 200:
-                pass
+            await until("until the place of a closed window was free, it", FREED_S, lambda: order("c")[0] == 200, 0)
             out["freed_after_s"] = perf_counter() - t
         await asyncio.sleep(4)  # what c has ordered is given up
         b = await comes("b")
@@ -406,8 +437,7 @@ def checks(base: str, near: str, home: pathlib.Path, laps: int) -> dict:
             os.kill(before["places"][1], signal.SIGKILL)
             await b.hears("died", since=t)
             out["told_after_ms"] = (perf_counter() - t) * 1e3
-            while not all(ask(near, "/v1/measure/processes")["up"]):
-                await asyncio.sleep(0.05)
+            await all_up(near, "until a killed simulation was back, it", BACK_S)
             out["place_back_after_s"] = perf_counter() - t
         assert ask(near, "/v1/measure/processes")["places"][0] == before["places"][0]
         with beside("the builder is killed"):
@@ -439,7 +469,7 @@ async def both_save(base: str, near: str, home: pathlib.Path, laps: int) -> tupl
 
     def backup():
         t = perf_counter()
-        p = subprocess.run([sys.executable, "-m", "backend.service.cli", "backup"], env=dict(os.environ, CAR_GAME_HOME=str(home)), capture_output=True, check=True)
+        p = subprocess.run([sys.executable, "-m", "backend.service.cli", "backup"], env=dict(os.environ, CAR_GAME_HOME=str(home)), capture_output=True, check=True, timeout=BACKUP_S)
         with tarfile.open(fileobj=io.BytesIO(p.stdout)) as z, tempfile.TemporaryDirectory() as d:
             (f := pathlib.Path(d) / "records.sqlite").write_bytes(z.extractfile("records.sqlite").read())
             book.backup(f, {pathlib.PurePath(n).name.removesuffix(".json.gz"): z.extractfile(n).read() for n in z.getnames() if n.startswith("replays/")}, t)
@@ -506,6 +536,7 @@ def main():
     q.add_argument("--checks", action="store_true")
     q.add_argument("--laps", type=int, default=20, help="that each of the two saves in the checks")
     q.add_argument("--look", action="store_true", help="also write down when the service stood still. That takes a little time itself")
+    q.add_argument("--at-most", type=float, help="[s] for all of it. If you do not say: 13 minutes for the checks, and 6 more than its minutes for a race")
     q.add_argument("--port", type=int, default=0)
     q.add_argument("--proxy", type=int)
     q.add_argument("--home", type=pathlib.Path, help="the disk for the laps of this measurement. They are deleted afterwards")
@@ -518,9 +549,8 @@ def main():
     os.environ["CAR_GAME_SESSIONS"] = str(max(2, a.races))
     out = {}
     try:
-        with served(home, a, tmp / "ticks.json", tmp if a.look else None, port=a.port) as near:
-            while not all(ask(near, "/v1/measure/processes")["up"]):
-                time.sleep(0.1)
+        with at_most(a.at_most or (CHECKS_S if a.checks else a.minutes * 60 + MORE_S)), served(home, a, tmp / "ticks.json", tmp if a.look else None, port=a.port) as near:
+            asyncio.run(all_up(near, "until all simulations had started, it", START_S))
             base = near if not a.proxy else "https://localhost" + (f":{a.proxy}" if a.proxy != 443 else "")
             out = checks(base, near, home, a.laps) if a.checks else race(base, near, home, a)
         for k, (z, pid) in enumerate(zip(out["heard"], out.pop("places"), strict=True), 1):
