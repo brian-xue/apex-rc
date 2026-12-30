@@ -17,20 +17,29 @@ const settle = () => p.waitForFunction(() => document.querySelector(".row[data-b
 const slider = (name) => p.locator("label.slider", { hasText: name }).locator("input");
 const preset = (name) => p.locator(".keyboard .options label", { hasText: name }).first();
 /** The most steering that a tap of this length gives in the preview [degrees]. */
+/** How far the wheels turn when the key is held for so long: the most of three times. A busy computer holds it much longer, or draws nothing at the peak, and that says nothing about the setting. */
 const tap = async (ms) => {
-  await settle();
-  return p.evaluate(async (ms) => {
-    const out = document.querySelector(".row[data-bar=steer] output"), key = (type) => document.body.dispatchEvent(new KeyboardEvent(type, { code: "KeyA", key: "a", bubbles: true, cancelable: true }));
-    let most = 0, on = true;
-    const look = () => { most = Math.max(most, parseFloat(out.textContent)); if (on) requestAnimationFrame(look); };
-    look();
-    key("keydown");
-    await new Promise((r) => setTimeout(r, ms));
-    key("keyup");
-    await new Promise((r) => setTimeout(r, 120));
-    on = false;
-    return most;
-  }, ms);
+  const seen = [];
+  for (let tries = 0; seen.length < 3 && tries < 20; tries++) {
+    await settle();
+    const [most, held] = await p.evaluate(async (ms) => {
+      const out = document.querySelector(".row[data-bar=steer] output"), key = (type) => document.body.dispatchEvent(new KeyboardEvent(type, { code: "KeyA", key: "a", bubbles: true, cancelable: true }));
+      let most = 0, on = true;
+      const look = () => { most = Math.max(most, parseFloat(out.textContent)); if (on) requestAnimationFrame(look); };
+      look();
+      const t = performance.now();
+      key("keydown");
+      await new Promise((r) => setTimeout(r, ms));
+      key("keyup");
+      const held = performance.now() - t;
+      await new Promise((r) => setTimeout(r, 120));
+      on = false;
+      return [most, held];
+    }, ms);
+    if (held < ms + 12) seen.push(most);
+  }
+  assert.equal(seen.length, 3, `this computer cannot hold a key for ${ms} ms`);
+  return Math.max(...seen);
 };
 try {
   await p.goto(url);
