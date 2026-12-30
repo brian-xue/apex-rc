@@ -75,6 +75,7 @@ def inside(port: int):
     import uvicorn
 
     from backend.paths import data_dir
+    from backend.race.recording import unpack
     from backend.service import app as service
     from backend.service import link
 
@@ -82,13 +83,12 @@ def inside(port: int):
     sys.modules["backend.simulation.worker"].main = simulation
     app = service.create()
 
+    f = next((data_dir() / "ghosts").glob("[!.]*"), None)
+    lap = unpack(f.read_bytes()) if f else None  # now: later it would be a disturbance of its own
+
     @app.post("/v1/measure/save")
     async def save():
-        from backend.race.recording import unpack
-
-        if not hasattr(app.state, "lap"):
-            app.state.lap = await asyncio.to_thread(lambda: unpack(next((data_dir() / "ghosts").glob("[!.]*")).read_bytes()))
-        table, meta = app.state.lap
+        table, meta = lap
         g, name = app.state.game, f"made-{time.time_ns()}"
         g = g.places[0] if hasattr(g, "places") else g
         about = dict(mode="race", handling="simcade", record_class="made", event=dict(meta["event"], key="made"), outcome="finished", valid=True, reason=None, ranked=True, laps=[], lap_time=meta["lap_time"], splits=meta["splits"],
