@@ -1,13 +1,14 @@
 // Two players in Chrome at the same time, each with a window and a race of their own, and a third one for whom there is no room. Start the game first.
 import assert from "node:assert/strict";
-import { open } from "./page.mjs";
+import { drivesOn, open } from "./page.mjs";
 import { pageOf } from "./session.mjs";
 
-const { b, p: one, problems, url, slow, failed } = await open();
+const { b, p: one, problems, pauses, url, slow, failed } = await open();
 /** Another person: a window that shares nothing with the others. */
 const comes = async () => {
   const p = await pageOf(b, url, { viewport: { width: 1000, height: 700 } });
   p.on("pageerror", (e) => problems.push(String(e)));
+  await drivesOn(p, pauses);
   await p.goto(url);
   return p;
 };

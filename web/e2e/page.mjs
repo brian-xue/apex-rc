@@ -3,6 +3,21 @@
 import { chromium } from "playwright-core";
 import { pageOf } from "./session.mjs";
 
+/** On a shared computer: a page that goes on when the game has paused itself. */
+export async function drivesOn(p, pauses) {
+  if (!process.env.CI) return;
+  await p.exposeFunction("paused", (why) => { pauses.push(why); console.log("paused:", why); });
+  await p.addInitScript(() => {
+    globalThis.driveOn = true;
+    setInterval(() => {
+      const panel = document.querySelector('[aria-label="Paused"]'), why = panel?.innerText.match(/.*(fell behind|stopped sending).*/)?.[0];
+      if (!driveOn || !why) return;
+      panel.querySelector("button").click();
+      paused(why);
+    }, 50);
+  });
+}
+
 export async function open() {
   const shots = process.env.SHOTS;
   const url = process.argv[2] ?? "http://127.0.0.1:8017";
@@ -11,20 +26,9 @@ export async function open() {
   const problems = [], pauses = [];
   p.on("pageerror", (e) => problems.push(String(e)));
   p.on("console", (m) => m.type() === "error" && problems.push(m.text()));
-  if (process.env.CI) {
-    await p.exposeFunction("paused", (why) => { pauses.push(why); console.log("paused:", why); });
-    await p.addInitScript(() => {
-      globalThis.driveOn = true;
-      setInterval(() => {
-        const panel = document.querySelector('[aria-label="Paused"]'), why = panel?.innerText.match(/.*(fell behind|stopped sending).*/)?.[0];
-        if (!driveOn || !why) return;
-        panel.querySelector("button").click();
-        paused(why);
-      }, 50);
-    });
-  }
+  await drivesOn(p, pauses);
   return {
-    b, p, problems, url,
+    b, p, problems, pauses, url,
     shot: (n) => (shots ? p.screenshot({ path: `${shots}/${n}.png` }) : null),
     click: (name, o = {}) => p.getByRole("button", { name, ...o }).first().click(),
     driving: () => p.waitForFunction(() => carGame.game.newest?.phase === "driving", null, { timeout: 40000 }),
