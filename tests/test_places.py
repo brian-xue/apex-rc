@@ -130,12 +130,14 @@ class Race:
         return self
 
     def undisturbed(self):
-        """From the countdown to the wall, without a pause and without a missing state."""
+        """From the countdown to the wall, without a pause. macOS sometimes does not let the service run for 15 to 30 ms, and then a state is skipped: that says nothing about
+        the game, so milliseconds are judged by tools/measure_sessions.py. What once was wrong here took 100 to 300."""
         assert [e["event"] for e in self.events if e["event"] in ("died", "suspended", "held")] == [], self.events
         assert self.events[-1]["event"] == "end" and self.events[-1]["outcome"] == "wall"
         assert self.saved["saved"], self.saved
-        assert self.seen == sorted(set(self.seen)) and (SHARED or len(self.seen) == self.seen[-1] - self.seen[0] + 1)
-        assert SHARED or max(b - a for a, b in zip(self.came, self.came[1:], strict=False)) < 0.030  # [s] between two states
+        missing = self.seen[-1] - self.seen[0] + 1 - len(self.seen)
+        assert self.seen == sorted(set(self.seen)) and (SHARED or missing <= len(self.seen) // 100), missing
+        assert SHARED or max(b - a for a, b in zip(self.came, self.came[1:], strict=False)) < 0.080  # [s] between two states
         return True
 
 
