@@ -30,7 +30,7 @@ GOODBYE_S = 1.0  # how long an order waits for the player to leave: the goodbye 
 STARTING_S = 30.0  # and how long for a simulation that is just being started
 PAUSED_S = 600.0  # a race that has stood still for so long counts as left, as soon as somebody else wants its place or an update waits
 WAITING_S = 1800.0  # an update that has waited for so long lets nobody begin a new race
-PACKING_S, EXPORT_S = 15.0, 30.0  # after that, the packer hangs. On the server it needs 0.1 and 0.4 s
+PACKING_S, EXPORT_S, BUILDING_S = 15.0, 30.0, 240.0  # after that, packer or builder hangs and is ended. On the server they need 0.2, 0.5 and up to 30 s
 
 
 class Place:
@@ -90,7 +90,7 @@ class Place:
     async def build(self, order: dict):
         """Course and ghost come from the builder, then the simulation gets ready to race."""
         try:
-            made = [await self.game.builder.ask("build", order, self.game.shelf)]
+            made = [await self.game.builder.ask("build", order, self.game.shelf, within_s=BUILDING_S)]
         except Refused as e:
             return self.heard(("failed", order["attempt"], str(e)))
         except Lost:  # then the simulation does it, as it did before there was a builder
