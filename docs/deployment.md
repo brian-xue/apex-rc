@@ -55,7 +55,7 @@ The game listens on port 8017 inside a network that only Caddy shares and that h
 ## When something fails
 
 - A process that ends is started again by Docker, also after the VM restarts. If only the simulation has died, the service ends, too, for this reason. That takes a few seconds, and the page says so.
-- A container that does not answer its health check for a minute is restarted by a timer (`apex-rc-watch`).
+- A container that hangs is restarted by a timer (`apex-rc-watch`). With a frozen service, the game was back after 64 s; it can take up to two minutes.
 - If Google's hardware fails, the VM starts again on another machine. For maintenance it is moved while it runs, which can pause a race for a moment.
 - Logs are kept to 50 MB per container and 200 MB for the system.
 - A connection that is lost ends the race, as on your own computer. After 8 seconds at most the server takes a new one.
