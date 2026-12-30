@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [stalls, stalls-fork]
+        what: [proposed, proposed-ghosts, proposed-burn, check]
         round: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,6 +42,7 @@ jobs:
         env:
           WHAT: ${{ matrix.what }}
         run: |
+          export APEX_SLOW=$PWD/results/slow.txt
           mkdir -p results && lscpu > results/lscpu.txt
           server=$(sed 's/-/,/' /sys/devices/system/cpu/cpu0/topology/thread_siblings_list) # the two threads of one core
           clients=$(seq 0 3 | grep -vxE "${server/,/|}" | paste -sd,)
@@ -53,7 +54,7 @@ jobs:
           run warm-up --races 1 --seconds 15
           burn=$(jq '[1.3 / .worst.tick_work_p50_ms, 1] | max' results/warm-up.json)
           echo "ticks take $burn times longer in the burn jobs" | tee -a results/topology.txt
-          if [ "$WHAT" != native ] && [ "${WHAT#burn}" = "$WHAT" ]; then # as slow as the VM: there, the work of a tick took 1.3 ms in the middle (docs/deployment.md)
+          if [ "$WHAT" != native ] && [ "${WHAT%burn}" = "$WHAT" ]; then # as slow as the VM: there, the work of a tick took 1.3 ms in the middle (docs/deployment.md)
             share=$(jq '[1 - .worst.tick_work_p50_ms / 1.3, 0] | max' results/warm-up.json)
             cc -O2 -pthread -o slower prototypes/sessions/slower.c && { sudo ./slower "$share" "$server" & }
             echo "slowed by $share" | tee -a results/topology.txt
@@ -68,10 +69,12 @@ jobs:
             beside) run menus-2 --races 2 --also menus; for n in 1 2; do run "build-$n" --races $n --also build; done ;;
             stalls) export APEX_SLOW=$PWD/results/slow.txt; for n in 4 6; do run "stalls-spawn-$n" --races $n --save aside; done ;;
             stalls-fork) export APEX_SLOW=$PWD/results/slow.txt; for n in 4 6; do run "stalls-forkserver-$n" --races $n --save aside --start forkserver; done ;;
+            proposed-burn) for n in 2 3 4; do run "proposed-burn-$n" --races $n --burn "$burn" --save aside --start forkserver; done ;;
             burn) for n in 2 3 4 6; do run "burn-steady-$n" --races $n --burn "$burn" --save aside; done ;;
             burn-ghosts) for n in 2 3 4; do run "burn-ghosts-builder-$n" --races $n --also ghosts --burn "$burn" --save aside; done ;;
             burn-worker) for n in 2 3 4; do run "burn-ghosts-worker-$n" --races $n --also ghosts --prepare worker --burn "$burn"; done ;;
-            proposed) for n in 2 3 4; do run "proposed-ghosts-$n" --races $n --also ghosts --save aside --start forkserver; done; run proposed-2 --races 2 --save aside --start forkserver ;;
+            proposed) for n in 1 2 3 4 5; do run "proposed-$n" --races $n --save aside --start forkserver; done ;;
+            proposed-ghosts) for n in 1 2 3 4; do run "proposed-ghosts-$n" --races $n --also ghosts --save aside --start forkserver; done ;;
             menus) for n in 1 2; do run "menus-service-$n" --races $n --also menus; run "menus-aside-$n" --races $n --also menus --save aside; done ;;
             saves) for n in 2 4; do run "saves-service-$n" --races $n --also saves; run "saves-aside-$n" --races $n --also saves --save aside; done ;;
           esac

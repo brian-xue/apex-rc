@@ -82,6 +82,18 @@ def take_from_shelf(track: str, direction: str) -> bool:
     return True
 
 
+def first_steps():
+    """The first tick of a process loads much of Numba, which takes a third of a second or more. In the game, computing the course does that before the race. With a
+    course from the shelf nothing does, and the race would be paused right after GO: so it is done before the process says that it is ready."""
+    from backend.simulation.vehicle import Vehicle
+
+    for speed in (0.0, 6.0):  # near a standstill, and as in ordinary driving
+        car = Vehicle()
+        car.reset((0.0, 0.0, 0.0, speed, 0.0, 0.0, 0.0))
+        for _ in range(3):
+            car.step(0.05, 1.0)
+
+
 def keep(module, name, key, value):
     """The game's functions remember what they made. This gives them something to remember."""
     f = getattr(module, name)
@@ -178,6 +190,7 @@ def simulation(pipe, place: int):
         return measured(make(order, send), kept)
 
     worker.Race = race
+    first_steps()
     try:
         worker.main(pipe)
     finally:
