@@ -71,7 +71,7 @@ After a race, *Compare laps* shows both cars on the road and speed, steering, ac
 
 One Python process owns the car and the clock and runs at 100 Hz. The browser sends inputs and draws; it decides nothing. The ghost is driven before the countdown, by the same code and rules, and then only played back.
 
-Around that process there is a service that talks to the browser, a builder that makes courses and ghosts, and a packer that writes laps and downloads. So nothing but the race itself takes time from a race, and when one of them fails, the race goes on.
+Around that process there is a service that talks to the browser, a builder that makes courses and ghosts, and a packer that writes laps and downloads. So nothing but the race itself takes time from a race, and when one of them fails, the race goes on. [What that brings, measured](docs/stalls.md).
 
 | Path | |
 | --- | --- |
@@ -111,6 +111,8 @@ uv run python -m tools.check_recovery          # cars put down beside the road, 
 uv run python -m tools.compare_steering        # who should steer: MPC, learned steering or the assistant's own law
 uv run python -m tools.calibrate               # AI levels: drives about 1,700 laps, 20 minutes
 uv run python -m tools.measure_backends --help # who computes the AI: laps, computing time, start, memory
+uv run python -m tools.measure_load --help     # what does a race feel of downloads, records and saved laps?
+uv run python -m tools.same_laps               # fingerprints of five laps: is the simulation still the same, bit for bit?
 cd web && npm run build && npm test
 node e2e/drive.mjs lap                         # with the game running: drives Chrome and measures it (also latency, retries, endurance)
 node e2e/loop.mjs                              # clicks through every mode and screen, without network
