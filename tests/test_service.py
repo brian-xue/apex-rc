@@ -459,7 +459,7 @@ def test_of_two_orders_at_once_one_wins(base, windows):
 
 def test_what_nobody_waits_for_is_given_up(base, windows):
     """A window that was closed while it loaded, one that lost its connection, and a race that is only watched."""
-    from backend.service.app import LOADING_S
+    from backend.service.game import LOADING_S
 
     assert order_from(base, "closed")[0] == 200
     t, codes = time.monotonic(), []
