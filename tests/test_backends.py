@@ -15,7 +15,7 @@ from backend.backends import BACKENDS, ENV, backends
 from backend.paths import REPO
 from backend.race import ghosts, levels
 from backend.race.event import Event, ghost_key, software
-from backend.service import cli, link
+from backend.service import cli, game, link
 
 EVENT = Event("Spielberg", "reverse", 0.8)
 has_torch = pytest.mark.skipif(importlib.util.find_spec("stable_baselines3") is None, reason="PyTorch is not installed: uv sync --group reference")
@@ -151,7 +151,7 @@ def test_no_simulation_is_started_with_a_wrong_choice(use, monkeypatch, variable
     monkeypatch.setattr(link.multiprocessing, "get_context", lambda *_: pytest.fail("the simulation was started"))
 
     async def start():
-        link.Link(print)
+        game.Game()
 
     with pytest.raises(ValueError, match=text):
         asyncio.run(start())
