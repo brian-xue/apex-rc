@@ -139,9 +139,13 @@ def backup(a) -> int:
     if sys.stdout.isatty():
         print("Send this to a file: car-game backup > laps.tar.gz", file=sys.stderr)
         return 1
-    from ..records.backup import write
+    from ..records.backup import Inconsistent, write
 
-    write(sys.stdout.buffer)
+    try:
+        write(sys.stdout.buffer)
+    except Inconsistent as e:
+        print(e, file=sys.stderr)
+        return 1
     return 0
 
 
