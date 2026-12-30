@@ -1,6 +1,6 @@
 # Why the road shook at speed
 
-Up to December 2026 the picture shook when the car was fast. This is what it was, how it was found, and what changed.
+Up to December 2026 the picture shook when the car was fast. This is what it was, how it was found, and what changed. If it shakes only now and then, and only on a server, it is [something else](first-races.md).
 
 **Cause.** The display shows a picture exactly every 16.67 ms. The game drew each picture for the moment its script happened to start, and that moment is not even: usually up to 1 ms early or late, now and then 10 ms. A picture drawn for a time 1 ms off shows the road where it is 1 ms later or earlier. At 5 m/s nobody sees that. At 20 m/s it is a pixel (two on a Retina display), forward in one picture and back in the next, several times a second.
 
