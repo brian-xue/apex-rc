@@ -71,7 +71,7 @@ After a race, *Compare laps* shows both cars on the road and speed, steering, ac
 
 One Python process owns the car and the clock and runs at 100 Hz. The browser sends inputs and draws; it decides nothing. The ghost is driven before the countdown, by the same code and rules, and then only played back.
 
-Around that process there is a service that talks to the browser, a builder that makes courses and ghosts, and a packer that writes laps and downloads. So nothing but the race itself takes time from a race, and when one of them fails, the race goes on. [What that brings, measured](docs/stalls.md).
+Around that process there is a service that talks to the browser, a builder that makes courses and ghosts, and a packer that writes laps and downloads. So nothing but the race itself takes time from a race, and when one of them fails, the race goes on. [What that brings, measured](docs/stalls.md). Two people can play at the same time, each alone in a race of their own: [two players at once](docs/sessions.md).
 
 | Path | |
 | --- | --- |
