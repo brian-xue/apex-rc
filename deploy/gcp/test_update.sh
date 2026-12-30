@@ -20,9 +20,15 @@ begin() { # a race that somebody prepares, and keeps
 ends() { rm -f "$APEX_ROOT/plays"; sleep 11; } # a page that has not connected keeps its race for ten seconds
 passes() { mkdir -p "$APEX_ROOT/github"; echo "{\"workflow_runs\": [{\"head_sha\": \"$1\"}]}" >"$APEX_ROOT/github/runs.json"; }
 
-say "A version by hand, and one that does not start"
+say "A version by hand, one that cannot be built, and one that does not start"
+sleep 11 # nobody has asked for the last race of CI since
 deploy/gcp/update.sh "$good"
 runs "$good"
+sed -i 's/^EXPOSE 8017/RUN false\n&/' deploy/Dockerfile
+refused deploy/gcp/update.sh "$(commit 'Cannot be built')"
+grep -q "cannot be built" "$LOG"
+runs "$good"
+git checkout -q --detach "$good"
 sed -i 's/^CMD .*/CMD ["false"]/' deploy/Dockerfile
 refused deploy/gcp/update.sh "$(commit 'Does not start')"
 runs "$good"
@@ -40,7 +46,9 @@ runs "$good"
 deploy/gcp/update.sh back
 runs "$next"
 
-passes "$good"
+echo >>deploy/Caddyfile
+newest=$(commit 'And something newer')
+passes "$newest"
 (cd "$APEX_ROOT/github" && exec python3 -m http.server 8099 --bind 127.0.0.1 >/dev/null 2>&1) &
 trap 'kill %1 2>/dev/null || true' EXIT
 sleep 1
@@ -63,7 +71,7 @@ mv "$APEX_ROOT/data/.changed" "$APEX_ROOT/data/update.json"
 jq -e '.detail | contains("new version")' "$APEX_ROOT/answer"
 (sleep 5; rm -f "$APEX_ROOT/plays") &
 deploy/gcp/update.sh passed
-runs "$good"
+runs "$newest"
 [ ! -e "$APEX_ROOT/data/update.json" ]
 touch "$APEX_ROOT/plays"
 begin # and now somebody can
@@ -88,7 +96,7 @@ grep -q "the build was stopped" "$LOG"
 for _ in $(seq 20); do pgrep -f '^sleep 987' >/dev/null || break; sleep 0.5; done
 if pgrep -f '^sleep 987'; then exit 1; fi
 echo "the build was gone after $SECONDS s"
-runs "$good"
+runs "$newest"
 ends
 
 say "Everything as it should be"
