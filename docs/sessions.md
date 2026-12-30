@@ -61,6 +61,23 @@ Longest gap in a race while the other player did this, in ms. 10 is a race that 
 
 **macOS.** On a Mac, both races sometimes miss a state at the same moment. The service then had the processor for 0.2 to 2 ms out of 15: macOS did not let it run. That happens with one player as well, and the tests allow it now.
 
+## What making ghosts costs a race
+
+On the computer that was too slow, 36 of the 40 worst moments fell into the making of a ghost. But ghosts were made during 65 % of the time, so that alone proved little. So the same two races were driven with and without ghosts being made, in turn, twice for eight minutes each, on six computers. Three had about the speed of the server: a tick of a single race took 1.0 to 1.3 ms, and 1.3 there. Three were deliberately too slow, with 2.0 to 2.4 ms.
+
+| Six computers | Work for a tick, middle | Ticks more than 10 ms late, of 1,000 | Latest tick | States more than 15 ms late, worst | Pauses |
+| --- | --- | --- | --- | --- | --- |
+| Speed of the server, without ghosts | 0.9 to 1.5 ms | 0 | 3 ms | 0 % | 0 |
+| Speed of the server, **with ghosts** | 1.0 to 1.9 ms | 0 | 7 ms | 0 % | 0 |
+| Too slow, without ghosts | 2.4 to 3.0 ms | 2.0 | 83 ms | 0.6 % | 0 |
+| Too slow, **with ghosts** | 3.1 to 4.0 ms | 12.9 | 100 ms | 2.6 % | 15 |
+
+- **Yes, ghosts contribute.** While one is made, a tick takes longer on every one of the six, by 13 to 67 %. The builder only gets time that nobody else wants, but the two threads of the server share one core, so whatever runs on one most likely slows down the other. That explanation was not measured on its own.
+- **On a computer with a reserve that does not matter.** At the speed of the server, all limits were held with ghosts as well.
+- **On one without a reserve it makes things much worse,** 4 to 9 times as many ticks more than 10 ms late. But ghosts are not the only cause: these three miss the limits without them, too.
+
+So nothing was changed. If the server turns out to have too little reserve, the first thing to try is to make no ghosts while two races are being driven. Whoever orders a new one would then wait longer.
+
 ## Which laps keep their recording
 
 Every lap stays in the history. A lap that counts keeps its recording for good. Of those that do not count, only the newest 30 keep theirs (`KEEP_FAILED` in `backend/records/store.py`), so that crashes do not fill the disk. That is meant to be so and has not changed.
