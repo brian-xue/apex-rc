@@ -63,7 +63,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("url")
     p.add_argument("--session", type=pathlib.Path, help="a file with the session of a deployed game")
-    p.add_argument("--track", default="Austin")
+    p.add_argument("--track", default="Montreal")
     p.add_argument("--seconds", type=float, default=100)
     a = p.parse_args()
     print(json.dumps(asyncio.run(measure(a.url.rstrip("/"), a.session and a.session.read_text().strip(), a.track, a.seconds)), indent=1))

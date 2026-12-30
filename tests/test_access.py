@@ -162,6 +162,31 @@ def test_the_live_connection_asks_the_same(deployed, secret, monkeypatch):
         assert e.value.response.status_code == 403
 
 
+def test_a_deployed_race_survives_a_short_silence(deployed, secret, monkeypatch):
+    """Wi-Fi can be silent for 100 ms and more. The local game pauses after 150 ms, the deployed one after 400."""
+    port, _ = deployed
+    session = configured(monkeypatch, HERE, secret).session()
+
+    def ordered(path, body=None):
+        return json.loads(ask(port, path, {**PAGE, "Content-Type": "application/json"}, body and json.dumps(body).encode(), session)[2])
+
+    a = ordered("/v1/attempts", dict(track="Austin", mode="practice"))["attempt"]
+    while ordered(f"/v1/attempts/{a}")["status"] == "preparing":
+        time.sleep(0.05)
+    with ws.connect("ws://game.example.com/v1/live", sock=socket.create_connection(("127.0.0.1", port)), origin=HERE, additional_headers={"Cookie": f"{COOKIE}={session}"}, proxy=None) as c:
+        c.send(json.dumps(dict(type="start")))
+        n, silent_from = 0, None
+        while True:
+            m = json.loads(c.recv(10))
+            if m.get("event") == "suspended":
+                break
+            if m["type"] == "state" and m["tick"] < 20:  # then nothing more
+                n, silent_from = n + 1, m["tick"]
+                c.send(json.dumps(dict(v=1, type="input", attempt=a, seq=n, steer=0, throttle=0, brake=1, gear="F")))
+    assert m["reason"] in ("no_input", *(["late"] if os.environ.get("CI") else []))
+    assert m["reason"] == "late" or 38 <= m["tick"] - silent_from <= 46
+
+
 def test_a_dead_simulation_ends_the_service(deployed):
     """Whatever started it starts it again."""
     port, p = deployed

@@ -94,6 +94,7 @@ def serve(a) -> int:
         return 1
     if not _complete(a):
         return 1
+    os.environ["CAR_GAME_STALE_INPUT_MS"] = str(a.patience)  # for the simulation process
 
     import uvicorn
 
@@ -197,6 +198,8 @@ def main() -> int:
     q = s.add_parser("serve", help="for a server: behind an HTTPS proxy, with a password")
     q.add_argument("--host", default="127.0.0.1", help="the address to listen on. In a container: 0.0.0.0")
     q.add_argument("--port", type=int, default=PORT)
+    q.add_argument("--patience", type=int, choices=range(150, 1001), metavar="MS", default=400,
+                   help="without any input for so long, the race is paused (default: %(default)s, on this computer alone 150). Until then the car does what it was told last")
     q.add_argument("--api-only", action="store_true", help="without the client, for tests")
     q.set_defaults(mpc=None, policy=None)
     s.add_parser("password", help="make the hash for a password file")

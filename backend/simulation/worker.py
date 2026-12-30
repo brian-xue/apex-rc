@@ -12,6 +12,7 @@ from __future__ import annotations
 import gc
 import gzip
 import json
+import os
 import traceback
 from collections import deque
 from time import perf_counter
@@ -20,6 +21,7 @@ import numpy as np
 
 COUNTDOWN_S, RETRY_COUNTDOWN_S, RESUME_S = 3.0, 1.5, 1.0
 BEHIND_MAX_S, STALE_INPUT_S, TICKS_PER_PASS = 0.100, 0.150, 4
+STALE_INPUT_S = float(os.environ.get("CAR_GAME_STALE_INPUT_MS") or STALE_INPUT_S * 1e3) / 1e3  # car-game serve is more patient: between two computers, Wi-Fi alone can be silent for 100 ms
 
 
 class Race:

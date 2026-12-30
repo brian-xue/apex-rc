@@ -20,7 +20,7 @@ say() { printf '\n== %s\n' "$*" >&2; }
 die() { echo "$*" >&2; exit 1; }
 g() { gcloud --quiet --project "$PROJECT" "$@"; }
 there() { g "$@" >/dev/null 2>&1; }
-remote() { g compute ssh "$NAME" --zone "$ZONE" --tunnel-through-iap --command "$1" 2> >(grep -v -e NumPy -e increasing_the_tcp >&2); }
+remote() { g compute ssh "$NAME" --zone "$ZONE" --tunnel-through-iap --command "$1" 2> >(grep -v -e NumPy -e increasing_the_tcp -e '^Using private SSH key' -e '^WARNING: *$' -e '^ *$' >&2); }
 address() { g compute addresses describe "$NAME" --region "$REGION" --format='value(address)'; }
 host() { echo "${APEX_HOST:-$(address | tr . -).sslip.io}"; }
 stops() { g compute instances describe "$NAME" --zone "$ZONE" --format='value(status,scheduling.terminationTime,scheduling.instanceTerminationAction,resourceStatus.scheduling.terminationTimestamp,terminationTimestamp)'; }
@@ -42,7 +42,12 @@ create() {
   g services enable compute.googleapis.com iap.googleapis.com oslogin.googleapis.com billingbudgets.googleapis.com
 
   say "Budget $BUDGET a month for this project, before credits"
-  if [ -z "$(gcloud billing budgets list --billing-account="$BILLING" --billing-project="$PROJECT" --filter="displayName=$NAME" --format='value(name)')" ]; then
+  local budgets='' tries=0
+  until budgets=$(gcloud billing budgets list --billing-account="$BILLING" --billing-project="$PROJECT" --format='value(displayName)' 2>/dev/null); do # a new project needs a moment
+    tries=$((tries + 1)) && [ $tries -lt 20 ] || die "The budgets of $BILLING cannot be read, so nothing that costs money was created."
+    sleep 6
+  done
+  if ! grep -qx "$NAME" <<<"$budgets"; then
     gcloud --quiet billing budgets create --billing-account="$BILLING" --billing-project="$PROJECT" --display-name="$NAME" --budget-amount="$BUDGET" --calendar-period=month \
       --filter-projects="projects/$PROJECT" --credit-types-treatment=exclude-all-credits --threshold-rule=percent=0.5 --threshold-rule=percent=0.8 --threshold-rule=percent=0.95
   fi
@@ -85,7 +90,7 @@ deploy() {
   commit=$(git rev-parse "${1:-HEAD}") racing=$(git rev-parse "${1:-HEAD}:vendor/racing")
   installed
   say "$commit at https://$(host)"
-  remote "set -e
+  remote "set -eo pipefail
     sudo test -f /srv/apex-rc/password || { echo 'No password yet: $0 password'; exit 1; }
     sudo test -d /srv/apex-rc/source/.git || sudo git clone -q --filter=blob:none --no-checkout $REPOSITORY /srv/apex-rc/source
     cd /srv/apex-rc/source
@@ -94,7 +99,7 @@ deploy() {
     sudo git submodule update -q --init --depth 1
     printf 'APEX_HOST=%s\nAPEX_DATA=/srv/apex-rc/data\nAPEX_PASSWORD_FILE=/srv/apex-rc/password\nAPEX_VERSION=%s\nAPEX_RACING=%s\n' '$(host)' '$(echo "$commit" | cut -c1-12)' '$racing' | sudo tee deploy/.env >/dev/null
     sudo docker compose -f deploy/compose.yaml build --quiet
-    sudo docker compose -f deploy/compose.yaml up -d --wait --wait-timeout 180
+    sudo docker compose -f deploy/compose.yaml up -d --quiet-pull --wait --wait-timeout 180 2>&1 | tail -4
     sudo docker image prune -af >/dev/null; sudo docker builder prune -f --filter until=240h >/dev/null"
   for _ in $(seq 60); do curl -fsS -m 5 "https://$(host)/v1/ready" 2>/dev/null && echo && return; sleep 2; done
   die "The containers run, but https://$(host) does not answer."
