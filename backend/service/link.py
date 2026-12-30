@@ -6,10 +6,26 @@ import asyncio
 import itertools
 import multiprocessing
 import threading
-from collections import deque
 from collections.abc import Callable
 
-DEATHS, WITHIN_S, BREAK_S = 3, 60.0, 60.0  # a helper that has died so often in so short a time is left alone for a while
+
+class Patience:
+    """How long a process that has died has to wait before it is started again: not at all, unless it keeps dying. Then ``first_s``, and twice as long every time after
+    that, until it has held out for ``within_s``."""
+
+    def __init__(self, within_s: float, first_s: float, most_s: float, deaths: int = 3):
+        self.within_s, self.first_s, self.most_s, self.deaths = within_s, first_s, most_s, deaths
+        self.recent, self.breaks, self.back = [], 0, 0.0
+
+    def after_death(self, now: float) -> float:
+        self.recent = [t for t in self.recent if now - t < self.within_s] + [now]
+        if self.breaks and now - self.back > self.within_s:
+            self.breaks = 0
+        if not self.breaks and len(self.recent) < self.deaths:
+            return 0.0
+        wait = min(self.first_s * 2**self.breaks, self.most_s)
+        self.recent, self.breaks, self.back = [], self.breaks + 1, now + wait
+        return wait
 
 
 class Link:
@@ -67,7 +83,7 @@ class Helper:
 
     def __init__(self, main: Callable, name: str, on_news: Callable[..., None] = lambda *_: None):
         self.main, self.name, self.on_news = main, name, on_news
-        self.numbers, self.waiting, self.deaths = itertools.count(), {}, deque(maxlen=DEATHS)
+        self.numbers, self.waiting, self.patience = itertools.count(), {}, Patience(within_s=300, first_s=60, most_s=3600)
         self.link: Link | None = None
         self.closed = False
         self.start()
@@ -114,15 +130,11 @@ class Helper:
         if self.closed:
             return
         loop = asyncio.get_running_loop()
-        self.deaths.append(loop.time())
-        if len(self.deaths) == DEATHS and loop.time() - self.deaths[0] < WITHIN_S:
-            print(f"The {self.name} has stopped {DEATHS} times within a minute. It is started again in {BREAK_S:.0f} s; until then the game does without it.", flush=True)
-            loop.call_later(BREAK_S, self.start)
-        else:
-            print(f"The {self.name} has stopped and is started again.", flush=True)
-            self.start()
+        wait = self.patience.after_death(loop.time())
+        print(f"The {self.name} has stopped. " + (f"It keeps doing that: the next try is in {wait:.0f} s, and until then the game does without it." if wait else "It is started again."), flush=True)
+        loop.call_later(wait, self.start) if wait else self.start()
 
     def close(self):
         self.closed = True
         if self.link:
-            self.link.close()
+            self.link.process.kill()  # what it was writing is not there until it is complete
