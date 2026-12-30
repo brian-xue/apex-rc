@@ -1,0 +1,67 @@
+# PROTOTYPE, only on this branch: how many people can race alone on two processors? See prototypes/sessions/README.md.
+# The server and an HTTPS proxy get the two threads of one core, as an e2-standard-2 has them. The people get the other core.
+name: Sessions benchmark
+
+on:
+  push:
+    branches: [claude/project-thread-e7my6f]
+    paths: [prototypes/sessions/**, .github/workflows/sessions-bench.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sessions-bench
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    name: ${{ matrix.what }} ${{ matrix.round }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [steady, more, ghosts-builder, ghosts-worker, ghosts-shared, beside, memory]
+        round: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gymkhana/maps
+          key: maps-${{ hashFiles('backend/service/cli.py', 'uv.lock') }}
+      - run: uv sync --locked
+      - run: uv run car-game setup --no-client
+      - name: Measure
+        env:
+          WHAT: ${{ matrix.what }}
+        run: |
+          mkdir -p results && lscpu > results/lscpu.txt
+          server=$(cat /sys/devices/system/cpu/cpu0/topology/thread_siblings_list | sed 's/-/,/')
+          [ "$server" = 0,1 ] && clients=2,3 || { server=0,1; clients=2,3; echo "no two threads of one core: $(cat /sys/devices/system/cpu/cpu0/topology/thread_siblings_list)" | tee results/topology.txt; }
+          printf '{\n admin off\n}\nhttps://localhost:8443 {\n tls internal\n encode zstd gzip\n reverse_proxy 127.0.0.1:8027\n}\n' > Caddyfile
+          docker run -d --name proxy --network host --cpuset-cpus "$server" -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11.9-alpine
+          run() { name=$1; shift; timeout 240 uv run --no-sync python -m prototypes.sessions.bench --server-cpus "$server" --client-cpus "$clients" --proxy 8443 --out "results/$name.json" "$@" || echo "$name failed" | tee -a results/failed.txt; }
+          run warm-up --races 1 --seconds 5 && rm -f results/warm-up.json
+          case $WHAT in
+            steady) for n in 1 2 3 4; do run "steady-$n" --races $n; done ;;
+            more) for n in 5 6; do run "steady-$n" --races $n; done; run shared-2 --races 2 --layout shared; run shared-4 --races 4 --layout shared ;;
+            ghosts-builder) for n in 1 2 3 4; do run "ghosts-builder-$n" --races $n --also ghosts; done ;;
+            ghosts-worker) for n in 1 2 3 4; do run "ghosts-worker-$n" --races $n --also ghosts --prepare worker; done ;;
+            ghosts-shared) for n in 1 2; do run "ghosts-shared-$n" --races $n --also ghosts --layout shared --prepare worker; done; for n in 1 2; do run "ghosts-shared-builder-$n" --races $n --also ghosts --layout shared; done ;;
+            beside) for n in 1 2; do run "menus-$n" --races $n --also menus; run "build-$n" --races $n --also build; done ;;
+            memory) for n in 1 2 4; do run "spawn-$n" --races $n --seconds 15; run "fork-$n" --races $n --seconds 15 --start forkserver; done ;;
+          esac
+          docker logs proxy 2>&1 | tail -3
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.what }}-${{ matrix.round }}
+          path: results
+          retention-days: 14
