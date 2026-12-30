@@ -243,6 +243,7 @@ def main():
     q.add_argument("--prepare", choices=("builder", "worker"), default="builder")
     q.add_argument("--start", choices=("spawn", "forkserver"), default="spawn")
     q.add_argument("--save", choices=("service", "aside"), default="service", help="where a lap is packed: in the service as today, or in a process of its own")
+    q.add_argument("--burn", type=float, default=1.0, help="every tick takes so many times longer")
     q.add_argument("--server-cpus", default="")
     q.add_argument("--client-cpus", default="")
     q.add_argument("--port", type=int, default=8027)
@@ -253,7 +254,7 @@ def main():
     server, clients = ({int(c) for c in z.split(",") if c} for z in (a.server_cpus, a.client_cpus))
     home = a.home or pathlib.Path(tempfile.mkdtemp(prefix="bench-"))
     probe = pathlib.Path(tempfile.mkdtemp(prefix="probe-"))
-    env = dict(os.environ, CAR_GAME_HOME=str(home), APEX_PROBE=str(probe), APEX_PLACES=str(a.races + (a.also == "ghosts")), APEX_LAYOUT=a.layout, APEX_PREPARE=a.prepare, APEX_START=a.start, APEX_SAVE=a.save)
+    env = dict(os.environ, CAR_GAME_HOME=str(home), APEX_PROBE=str(probe), APEX_PLACES=str(a.races + (a.also == "ghosts")), APEX_LAYOUT=a.layout, APEX_PREPARE=a.prepare, APEX_START=a.start, APEX_SAVE=a.save, APEX_BURN=str(a.burn), CAR_GAME_STALE_INPUT_MS="400")
     pin = ["taskset", "-c", a.server_cpus] if LINUX and server else []
     if LINUX and clients:
         os.sched_setaffinity(0, clients)
@@ -271,7 +272,7 @@ def main():
                 if service.poll() is not None:
                     raise SystemExit("the server has ended") from None
             time.sleep(0.1)
-        out = dict(races=a.races, also=a.also, layout=a.layout, prepare=a.prepare, start=a.start, save=a.save, proxy=bool(a.proxy), up_s=round(time.perf_counter() - t0, 1), platform=sys.platform)
+        out = dict(races=a.races, also=a.also, layout=a.layout, prepare=a.prepare, start=a.start, save=a.save, burn=a.burn, proxy=bool(a.proxy), up_s=round(time.perf_counter() - t0, 1), platform=sys.platform)
         if LINUX:
             out["memory_idle_MB"] = round(sum(m["Pss"] for m in memory(family(service.pid)).values()))
         first = []  # what the first person on an empty server waits for: a course and a ghost, with nothing else going on

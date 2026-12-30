@@ -11,6 +11,7 @@ APEX_LAYOUT     own: a simulation process for each place. shared: one for all, t
 APEX_PREPARE    builder: in the process of low priority. worker: in the simulation process of the place, as the game does it today
 APEX_START      spawn, or forkserver: the simulations share the memory of what they have loaded (Linux)
 APEX_SAVE       service: a lap is packed there, as today. aside: in a process of its own, so that nobody else waits for it
+APEX_BURN       makes every tick so many times longer, to play a slower processor (1)
 APEX_IDLE_S     a place where nothing has moved for so long is given to somebody else when all are taken (300)
 """
 
@@ -332,4 +333,5 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--port", type=int, default=8027)
     a = p.parse_args()
+    os.environ.setdefault("CAR_GAME_STALE_INPUT_MS", "400")  # as car-game serve
     uvicorn.run("prototypes.sessions.server:create", factory=True, host="127.0.0.1", port=a.port, log_level="warning", ws_per_message_deflate=False, ws_ping_interval=4, ws_ping_timeout=4, timeout_graceful_shutdown=5)

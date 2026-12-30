@@ -198,14 +198,32 @@ async def main():
                 assert other.state["phase"] in ("driving", "countdown")
                 report("a place that was left alone goes to somebody else", told=repr(fresh.closed[1]))
 
-        # what was driven is there, once
         await other.__aexit__()
         await asyncio.sleep(1)
+
+        # both crash again and again, and somebody makes backups all the time
+        wall = lambda m: dict(steer=1.0, throttle=0.6, brake=0, gear="F")  # noqa: E731
+        backups, short = 0, dict(track="Austin", handling="simcade", mode="race", opponent=dict(level="normal"))
+        async with Person("f", short, wall) as f1, Person("g", short, wall) as g1:
+            until = time.time() + 25
+            while time.time() < until:
+                f = home / f"backup-{backups}.tar.gz"
+                with f.open("wb") as out:
+                    await asyncio.to_thread(subprocess.run, [sys.executable, "-m", "backend.service.cli", "backup"], env=env, stdout=out, check=True)
+                with tarfile.open(f) as z, tempfile.TemporaryDirectory() as d:
+                    names = set(z.getnames())
+                    z.extract("records.sqlite", d, filter="data")
+                    db = sqlite3.connect(pathlib.Path(d) / "records.sqlite")
+                    held = {f"replays/{r}.json.gz" for (r,) in db.execute("SELECT replay FROM laps WHERE replay IS NOT NULL")}
+                    assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok" and held <= names, held - names
+                backups += 1
+            each = [sum(e["type"] == "saved" and e["saved"] for e in z.events) for z in (f1, g1)]
+        await asyncio.sleep(1)
         db = sqlite3.connect(home / "records.sqlite")
-        laps = db.execute("SELECT count(*), count(DISTINCT attempt) FROM laps").fetchone()
+        n, different, kept = db.execute("SELECT count(*), count(DISTINCT attempt), count(replay) FROM laps").fetchone()
         files = len(list((home / "replays").glob("[!.]*")))
-        assert laps[0] == laps[1] == files, (laps, files)
-        report("laps in the database and recordings", laps=laps[0], recordings=files)
+        assert n == different >= sum(each) > 4 and kept == files, (n, different, kept, files, each)
+        report("two people save at the same time, backups in between", laps_each=each, in_database=n, recordings_kept=files, complete_backups=backups)
 
         # a second service on the same data folder: what Store does at its start
         w = home / "replays/.tmp-of-somebody-who-is-saving"

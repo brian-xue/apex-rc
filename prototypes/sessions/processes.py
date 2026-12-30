@@ -110,6 +110,17 @@ class Log(deque):
 
 
 def measured(race, kept: dict):
+    if (slow := float(os.environ.get("APEX_BURN", 1))) > 1:  # a slower processor, played: every tick takes that many times longer
+        tick = race.tick
+
+        def slower():
+            t = perf_counter()
+            tick()
+            until = t + slow * (perf_counter() - t)
+            while perf_counter() < until:
+                pass
+
+        race.tick = slower
     race.work, race.late = Log(kept.setdefault("work", array.array("d"))), Log(kept.setdefault("late", array.array("d")))
     return race
 
@@ -208,10 +219,12 @@ def pack_aside():
     from concurrent.futures import ProcessPoolExecutor
 
     from backend.race import recording
+    from backend.service import app
 
     pool, pack = ProcessPoolExecutor(1, multiprocessing.get_context("spawn"), initializer=os.nice, initargs=(5,)), recording.pack
     pool.submit(int).result()  # it is there before the first lap
     recording.pack = lambda table, meta: pool.submit(_pack, table, meta).result()
+    app.export = lambda data: pool.submit(_export, data).result()  # the same for the download of a lap, which takes even longer
     assert recording.pack is not pack
 
 
@@ -219,6 +232,12 @@ def _pack(table, meta):
     from backend.race.recording import pack
 
     return pack(table, meta)
+
+
+def _export(data):
+    from backend.records.export import export
+
+    return export(data)
 
 
 # ---------------------------------------------------------------- what may take its time
