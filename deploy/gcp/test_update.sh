@@ -118,7 +118,7 @@ SECONDS=0
 begin
 wait "$job"
 cat "$LOG"
-grep -q "the build was stopped" "$LOG"
+grep -q "The build was stopped" "$LOG"
 for _ in $(seq 20); do pgrep -f '^sleep 987' >/dev/null || break; sleep 0.5; done
 if pgrep -f '^sleep 987'; then exit 1; fi
 echo "the build was gone after $SECONDS s"
