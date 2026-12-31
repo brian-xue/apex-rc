@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import functools
 import io
 import json
 import os
@@ -72,11 +73,40 @@ def home(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def two(home):
-    """The game with two places, as it is deployed."""
+def both(home):
     with service(home, sessions=2, PACKING_S=2.0) as base:
-        until(lambda: all(up(base)))
         yield base
+
+
+def nobody_plays(base):
+    return until(lambda: all(up(base)) and http(base, "/v1/ready")["playing"] is False)
+
+
+@pytest.fixture
+def two(both):
+    """The game with two places, as it is deployed. Both are free: a test that has failed may have left a race behind."""
+    nobody_plays(both)
+    return both
+
+
+class StoodStill(AssertionError):
+    """The computer did not let the game run for so long that it paused a race, as it should."""
+
+
+def repeated(test):
+    """On a shared computer, a test in which that has happened gets two more chances, like the races in test_service.py. Nothing else about it is different."""
+    @functools.wraps(test)
+    def f(two, **more):
+        for left in (2, 1, 0) if SHARED else (0,):
+            try:
+                return test(two=two, **more)
+            except StoodStill as e:
+                print("paused:", e)
+                if not left:
+                    raise
+                nobody_plays(two)
+
+    return f
 
 
 def processes(base):
@@ -132,6 +162,8 @@ class Race:
     def undisturbed(self):
         """From the countdown to the wall, without a pause. macOS sometimes does not let the service run for 15 to 30 ms, and then a state is skipped: that says nothing about
         the game, so milliseconds are judged by tools/measure_sessions.py. What once was wrong here took 100 to 300."""
+        if any(e["event"] == "suspended" and e["reason"] in ("late", "no_input") for e in self.events):
+            raise StoodStill(self.events)
         assert [e["event"] for e in self.events if e["event"] in ("died", "suspended", "held")] == [], self.events
         assert self.events[-1]["event"] == "end" and self.events[-1]["outcome"] == "wall"
         assert self.saved["saved"], self.saved
@@ -151,6 +183,7 @@ def driven(*races):
 
 
 # ---------------------------------------------------------------- the helpers
+@repeated
 def test_a_race_goes_on_when_the_helpers_die(two):
     before = processes(two)
     r = driven(Race(two, "a", at={50: lambda: end(before["builder"]), 100: lambda: end(before["packer"]), 299: lambda: end(until(lambda: processes(two)["packer"]))}))
@@ -168,6 +201,7 @@ def download(base, replay):
         return f.read()
 
 
+@repeated
 def test_a_packer_that_hangs_costs_no_lap(two):
     r = driven(Race(two, "a", at={200: lambda: end(processes(two)["packer"], signal.SIGSTOP)}))
     assert r.undisturbed()
@@ -175,6 +209,7 @@ def test_a_packer_that_hangs_costs_no_lap(two):
     assert download(two, r.saved["replay"])[:2] == b"PK"
 
 
+@repeated
 def test_an_order_does_not_need_the_builder(two):
     """It dies while it works on a course that nobody has loaded yet. The simulation then does it all itself, and a second race is not disturbed."""
     def order():
@@ -199,6 +234,7 @@ def test_an_order_does_not_need_the_builder(two):
 
 
 # ---------------------------------------------------------------- the simulations
+@repeated
 def test_two_races_at_once_and_one_simulation_dies(two):
     refused, before = [], up(two)
 
@@ -240,6 +276,7 @@ def test_who_does_not_name_a_race_gets_the_one_that_waits(two):
     asyncio.run(go())
 
 
+@repeated
 def test_who_has_lost_a_simulation_can_order_again_at_once(two):
     """While the other place is taken, too: their own is coming back, and that is worth waiting for."""
     before, again = up(two), []
@@ -271,6 +308,7 @@ def test_who_has_lost_a_simulation_can_order_again_at_once(two):
     assert r.undisturbed() and up(two)[0] == before[0] and up(two)[1] != before[1]
 
 
+@repeated
 def test_what_one_player_does_is_not_felt_by_the_other(two):
     """Pause, go on, try again, and a window that is gone without a word. Then somebody else gets the place."""
     r, took = Race(two, "a", ticks=800), []
@@ -305,6 +343,7 @@ def test_what_one_player_does_is_not_felt_by_the_other(two):
     assert r.undisturbed() and took[0] < 10
 
 
+@repeated
 def test_two_players_save_while_backups_are_made(home, two):
     """Every lap is there once, with its recording, also in every backup."""
     def backup():
