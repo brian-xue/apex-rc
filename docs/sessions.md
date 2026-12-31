@@ -4,9 +4,50 @@ Two people can play at the same time, each in a window of their own and alone in
 
 **How.** Each race has a simulation, a process of its own. `SESSIONS` in `backend/service/game.py` says how many there are. Everything beside a race is done elsewhere: courses and ghosts by the builder, which only gets the time that nobody else wants, and laps and downloads by the packer ([what that brought](stalls.md)). A third window is told after a second that all places are taken. Clicking into another window still pauses a race, so one person with two windows switches between two races and does not drive both.
 
-**Not measured on the server yet, and it may fail there.** All figures below come from GitHub's computers, slowed down to about the speed of the server. Two races fit when a tick takes up to 2.0 ms beside each other, and do not when it takes 2.4 or more. How fast a single race is does not tell which it will be: [one computer](#the-whole-measurement-rehearsed) was as fast as the server with one race, and too slow for two. Only a measurement on the server can say.
+**The server did not pass.** It was over the limits in all three rounds ([below](#on-the-server)), so this version is not installed. The largest single cause is the health check of the version that is installed now, which this version replaces. But without those moments it would still have been over.
 
-## Two races for ten minutes
+## On the server
+
+Measured on 30 December 2026 with commit `d3bb91b`, beside the installed game, while nobody played: the checks, then three rounds of ten minutes. Nothing was missing.
+
+| | Round 1 | Round 2 | Round 3 | Allowed |
+| --- | --- | --- | --- | --- |
+| Ticks late: 99 % within | **2.38 ms** | **2.97 ms** | **3.63 ms** | 2 ms |
+| Latest tick | **32 ms** | **53 ms** | **100 ms** | 10 ms |
+| States more than 15 ms late | **0.26 %** | **0.39 %** | **0.65 %** | 0.1 % |
+| Pauses by the server | 0 | 0 | **2 for each player** | 0 |
+| First ten ticks after GO | 1.1 ms | 1.2 ms | 1.2 ms | 10 ms |
+| Memory | 1.6 GB | 1.6 GB | 1.5 GB | 2 GB |
+
+In the checks, the longest gap was **32.0 ms** of 30, when the builder was killed. The rest was good: a third window was refused after 1.1 s, a closed window freed its place after 0.03 s, a killed simulation was back after 4.9 s, and 67 laps and 65 backups were as they should be.
+
+### What the bottleneck is
+
+These results do not show who had the processor in the late moments. So three more races of eight minutes were driven in the same containers, while a small program wrote down, 20 times a second, what every process used and waited for, and what Google's host took away.
+
+| Eight minutes each | Ticks late: 99 % within | Latest tick | Ticks more than 10 ms late |
+| --- | --- | --- | --- |
+| One race, with ghosts | 1.4 ms | 13 ms | 3 of 47,000 |
+| Two races, without ghosts | **2.6 ms** | **97 ms** | 121 of 93,000 |
+| Two races, with ghosts | **4.0 ms** | **90 ms** | 270 of 94,000 |
+| *The same two, without the moments of the installed game's check:* | | | |
+| Two races, without ghosts | 1.98 ms | **22 ms** | 9 of 81,000 |
+| Two races, with ghosts | **3.0 ms** | **23 ms** | 49 of 80,000 |
+
+**The two threads of the one core are full in these moments.** In those that lasted longer than 0.1 s, 2 to 3 of 200 % were idle, and 53 to 102 otherwise. A tick then took 8 to 9 ms instead of 2. For each tick, the simulation computed for 2.6 to 3.1 ms, hardly more than otherwise, but waited 6.7 to 7.0 ms for a thread instead of 0.5 to 0.8. So it is not the simulation that gets slow.
+
+- **The health check of the installed game is what fills them most often.** Every 15 s it starts a whole Python. That costs 0.44 to 0.5 s of a thread each time, about ten times what it takes on a Mac. 93 % of the ticks that were more than 10 ms late without ghosts, and 82 % with them, fell into these moments, and so did the latest ones. With one race a thread is free for it, with two there is none. The version measured here has the cheap check, but it was measured beside the one that has not. That it would disturb the measurement was not seen before.
+- **Ghosts are the second cause.** Without the moments of the check, 99 % of the ticks were within 3.3 ms while a ghost was made, and within 2.4 at other times of the same race.
+- **What Google's host takes away is not it:** 0.4 to 1.1 % of the time, and nothing in most of the late moments. In a few it adds to it, the most in the longest one of all, with 23 of 200 %.
+- **What is left** without check and without ghosts is just inside the 2 ms, but single ticks are still 22 ms late.
+
+In the three official rounds this was not written down. But 19, 14 and 30 of the 40 worst moments of each follow a rhythm of 15.5 s, as the check does.
+
+The two test players run on the server, too, and use about 20 of the 200 %. Real ones do not, so this is a little stricter than a real evening.
+
+**What follows from it:** put the cheap health check on the server first, on its own, and measure again. That is fair to this version and helps a single race as well. It will be much closer, but by these figures it is likely to stay over the limits as long as ghosts are made during two races.
+
+## Two races for ten minutes, on GitHub's computers
 
 Game, HTTPS proxy and both players shared the two threads of one core, in the containers of the real deployment. During half of the time or more, the builder made one ghost after the other. Each row is one computer, on 30 December 2026.
 
@@ -33,9 +74,11 @@ What is meant for the server, as it would run there: the checks, then three race
 | 3 | 2.5 ms | 2.6 to 2.9 ms | 1.9 ms | **48 ms** | **0.11 %** | 0 | over the limits |
 | *allowed* | | | *2 ms* | *10 ms* | *0.1 %* | *0* | |
 
-The third one was slower than intended. The second one is the warning: with one race it was as fast as the server. It is a very fast computer of which 79 % was taken away, in small slices. The server is not slowed like that, so this does not say that it will fail there, but it does say that the speed of one race promises nothing.
+The third one was slower than intended. The second one is the warning: with one race it was as fast as the server. It is a very fast computer of which 79 % was taken away, in small slices. The server is not slowed like that, so this did not say that it would fail there, but it did say that the speed of one race promises nothing.
 
 Together with the comparison below, 25 races with ghosts were driven on 13 computers. All 12 races in which a tick took up to 2.0 ms were within the limits, and all 13 with 2.4 ms or more were not. Nine of these computers were about as fast as the server with one race. Seven of them had room for two, and two did not.
+
+**This was no good prediction.** On the server a tick took 1.8 to 1.9 ms in the middle, and it failed. What tells it apart from the computer that passed are the slowest 1 % of the ticks: they took 6.0 to 7.5 ms there, and up to 4.5 on the one that passed.
 
 ## What the other player does
 
@@ -72,7 +115,7 @@ On the four computers of the first table: the longest gap in a race while the ot
 
 ## What was found on the way
 
-**The health check.** Every 15 seconds Docker started a whole Python inside the container to ask whether the game is well. With one race, the second thread did that. On two computers without much reserve, the ticks of two races came late about every 16 seconds, and no longer after the change. The check is a few lines of shell now, which take 5 ms instead of 42 on a Mac, and it comes every 30 s. A service that hangs is still found after a minute.
+**The health check.** Every 15 seconds Docker started a whole Python inside the container to ask whether the game is well. With one race, the second thread did that. On two computers without much reserve, the ticks of two races came late about every 16 seconds, and no longer after the change. The check is a few lines of shell now, which take 5 ms instead of 42 on a Mac, and it comes every 30 s. On the server, with everything that Docker does for it, it costs 0.13 to 0.18 s instead of 0.44 to 0.5. A service that hangs is still found after a minute.
 
 **macOS.** On a Mac, both races sometimes miss a state at the same moment. The service then had the processor for 0.2 to 2 ms out of 15: macOS did not let it run. That happens with one player as well, and the tests allow it now.
 
