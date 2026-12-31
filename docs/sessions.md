@@ -4,11 +4,37 @@ Two people can play at the same time, each in a window of their own and alone in
 
 **How.** Each race has a simulation, a process of its own. `SESSIONS` in `backend/service/game.py` says how many there are. Everything beside a race is done elsewhere: courses and ghosts by the builder, which only gets the time that nobody else wants, and laps and downloads by the packer ([what that brought](stalls.md)). A third window is told after a second that all places are taken. Clicking into another window still pauses a race, so one person with two windows switches between two races and does not drive both.
 
-**The server did not pass.** It was over the limits in all three rounds ([below](#on-the-server)), so this version is not installed. The largest single cause is the health check of the version that is installed now, which this version replaces. But without those moments it would still have been over.
+**The server did not pass, but it is close.** After its health check had become cheap, two races ran for three rounds of ten minutes without a pause and with few late states. But single ticks were up to 20 ms late, where 10 are allowed ([below](#on-the-server)). So this version is not installed.
 
 ## On the server
 
-Measured on 30 December 2026 with commit `d3bb91b`, beside the installed game, while nobody played: the checks, then three rounds of ten minutes. Nothing was missing.
+**It is close, but not within the limits.** Measured on 30 December 2026 at 10:45 PM EST with commit `1e627c0`, beside the installed game, which has had the cheap health check since that evening, and while nobody played: the checks, then three rounds of ten minutes. Nothing was missing. The limits are the same as before.
+
+| | Round 1 | Round 2 | Round 3 | Allowed |
+| --- | --- | --- | --- | --- |
+| Ticks late: 99 % within | 1.91 ms | **2.008 ms** | **2.021 ms** | 2 ms |
+| Latest tick | **14 ms** | **19 ms** | **20 ms** | 10 ms |
+| States more than 15 ms late | 0.06 % | 0.09 % | 0.09 % | 0.1 % |
+| Pauses by the server | 0 | 0 | 0 | 0 |
+| First ten ticks after GO | 1.3 ms | 1.1 ms | 1.2 ms | 10 ms |
+| Memory | 1.6 GB | 1.6 GB | 1.6 GB | 2 GB |
+
+In the checks, the longest gap was **44 ms** of 30, when a simulation was killed and started again, and **37 ms** when the builder was. The rest was good: a third window was refused after 1.0 s, a closed window freed its place after 0.03 s, a killed simulation was back after 5.6 s, and 67 laps and 66 backups were as they should be.
+
+Before the cheap check, 720 of 351,000 ticks were more than 10 ms late. Now it is 51, and the worst moments no longer follow the rhythm of the check.
+
+| All three rounds together | Ticks late: 99 % within, each round | Latest tick, each round | Ticks more than 10 ms late |
+| --- | --- | --- | --- |
+| While a ghost was made (19 minutes) | **2.07, 2.14, 2.20 ms** | **14, 20, 20 ms** | 35 of 222,000 |
+| At other times (11 minutes) | 1.40, 1.43, 1.47 ms | 9, **19**, **20 ms** | 16 of 128,000 |
+
+- **Ghosts are now what puts the 99 % over the limit.** Without them it holds with room to spare.
+- **Single late ticks have another cause as well.** Without ghosts, one round was within all limits, and two had 5 and 11 ticks that were too late. What had the processor then was not written down in this measurement.
+- **The game itself should hardly ever make a ghost while two people drive.** The builder does one job after the other, a race begins only when its own job is done, and nobody can order a third one. This follows from the code and was not tested on its own. The measurement makes ghosts for 63 % of the time all the same, so it is stricter than the game there. It was left that way, because the conditions were not to be relaxed.
+
+### The first try, with the old health check beside it
+
+Measured four hours earlier with commit `d3bb91b`, in the same way. Nothing was missing.
 
 | | Round 1 | Round 2 | Round 3 | Allowed |
 | --- | --- | --- | --- | --- |
@@ -45,7 +71,7 @@ In the three official rounds this was not written down. But 19, 14 and 30 of the
 
 The two test players run on the server, too, and use about 20 of the 200 %. Real ones do not, so this is a little stricter than a real evening.
 
-**What follows from it:** put the cheap health check on the server first, on its own, and measure again. That is fair to this version and helps a single race as well. It will be much closer, but by these figures it is likely to stay over the limits as long as ghosts are made during two races.
+**What followed from it:** the cheap health check went to the server first, on its own, and the measurement was repeated. Its result is above.
 
 ## Two races for ten minutes, on GitHub's computers
 
@@ -134,7 +160,7 @@ On the computer that was too slow, 36 of the 40 worst moments fell into the maki
 - **On a computer with a reserve that does not matter.** At the speed of the server, all limits were held with ghosts as well.
 - **On one without a reserve it makes things much worse,** 4 to 9 times as many ticks more than 10 ms late. But ghosts are not the only cause: these three miss the limits without them, too.
 
-So nothing was changed. If the server turns out to have too little reserve, the first thing to try is to make no ghosts while two races are being driven. Whoever orders a new one would then wait longer. It would help, but it may not be enough: on the two computers of the rehearsal that were just too slow, 0.6 to 5.4 of 1,000 ticks were more than 10 ms late while a ghost was made, and 0 to 0.8 at other times. But also then, single ticks came up to 24 ms late.
+So nothing was changed. The first idea for a server with too little reserve was to make no ghosts while two races are being driven. As the code is, the game should hardly ever do that anyway, see [above](#on-the-server). And it would not be enough: on the two computers of the rehearsal that were just too slow, 0.6 to 5.4 of 1,000 ticks were more than 10 ms late while a ghost was made, and 0 to 0.8 at other times. But also then, single ticks came up to 24 ms late.
 
 ## Which laps keep their recording
 
