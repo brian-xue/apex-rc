@@ -154,6 +154,7 @@ try {
   await p.waitForFunction(() => carGame.game.newest?.phase === "driving", null, { timeout: 60000 });
   const hints = (want) => p.waitForFunction((want) => [...document.querySelectorAll(".assist .hand kbd")].map((k) => k.textContent).join(",") === want, want, { timeout: 5000 });
   await p.keyboard.down("s");
+  await p.waitForFunction(() => carGame.game.newest.v_mps === 0, null, { timeout: 5000 }); // standing: else a slow computer holds the stick for so long that the car hits the wall
   await hints("A,D,S,W");
   await shot("coach-idle-gamepad");
   await p.evaluate(() => { fake.axes = [0.5, 0, 0, 0]; });
