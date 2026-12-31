@@ -4,11 +4,44 @@ Two people can play at the same time, each in a window of their own and alone in
 
 **How.** Each race has a simulation, a process of its own. `SESSIONS` in `backend/service/game.py` says how many there are. Everything beside a race is done elsewhere: courses and ghosts by the builder, which only gets the time that nobody else wants, and laps and downloads by the packer ([what that brought](stalls.md)). A third window is told after a second that all places are taken. Clicking into another window still pauses a race, so one person with two windows switches between two races and does not drive both.
 
-**The server did not pass, but it is close.** After its health check had become cheap, two races ran for three rounds of ten minutes without a pause and with few late states. But single ticks were up to 20 ms late, where 10 are allowed ([below](#on-the-server)). So this version is not installed.
+**The server did not pass.** With priority for the simulations, all checks were within their limits for the first time, but in each of the three rounds of ten minutes single ticks were too late, up to 96 ms where 10 are allowed ([below](#on-the-server)). So this version is not installed.
 
 ## On the server
 
-**It is close, but not within the limits.** Measured on 30 December 2026 at 10:45 PM EST with commit `1e627c0`, beside the installed game, which has had the cheap health check since that evening, and while nobody played: the checks, then three rounds of ten minutes. Nothing was missing. The limits are the same as before.
+Measured on 31 December 2026 at 1:08 AM EST with commit `0693c5f`, which gives the simulations [priority](#priority-for-the-simulations), once, beside the installed game and while nobody played: the checks, then three rounds of ten minutes. Nothing was missing. The limits are the same as before.
+
+| | Round 1 | Round 2 | Round 3 | Allowed |
+| --- | --- | --- | --- | --- |
+| Ticks late: 99 % within | **2.61 ms** | 1.95 ms | **2.04 ms** | 2 ms |
+| Latest tick | **96 ms** | **14 ms** | **94 ms** | 10 ms |
+| States more than 15 ms late | **0.46 %** | 0.097 % | **0.19 %** | 0.1 % |
+| Pauses by the server | **1** | 0 | **1** | 0 |
+| First ten ticks after GO | 1.3 ms | 1.2 ms | 1.2 ms | 10 ms |
+| Memory | 1.6 GB | 1.6 GB | 1.6 GB | 2 GB |
+| Ticks more than 10 ms late | 62 | 4 | 48 | |
+| Time that the host took away | 0.2 % | 0.4 % | 0.2 % | |
+
+**All checks passed.** The longest gap was 25 ms of 30, when the builder was killed, and 21 ms when a simulation was. Before the priority it was 37 and 44 ms. A third window was refused after 1.1 s, a closed window freed its place after 0.04 s, a killed simulation was back after 5.0 s, and 67 laps and 65 backups were as they should be. Ghosts took as long as before.
+
+**What the 114 late ticks were:**
+
+- **The host: none of them.** No tick beside a moment in which it took 20 ms or more was over 10 ms late.
+- **Round 1 was disturbed from outside.** From 1:16:18 to 1:16:57 AM the server installed its daily system updates, a new Linux this time. That took 32 s of processor time, and the worst ticks of the round, up to 96 ms, fall into it. A moment of 43 ms falls into the end of a login of the person who measured, from before the start. Everything counts all the same. Without both, two moments of 13 and 12 ms are left, which are also over the limit.
+- **Rounds 2 and 3 had five more moments, and their cause is not known.** Four were 10 to 22 ms late. One, in round 3, held up both simulations for a quarter of a second, up to 94 ms. The journal of the server shows nothing at that time.
+- **All 114 fell into the making of a ghost.** At other times, all three rounds kept the limits for ticks:
+
+| | Ticks late: 99 % within, each round | Latest tick, each round | Ticks more than 10 ms late |
+| --- | --- | --- | --- |
+| While a ghost was made (20 minutes) | **2.89, 2.09, 2.17 ms** | **96, 14, 94 ms** | 114 |
+| At other times (10 minutes) | 1.49, 1.38, 1.31 ms | 8, 7, 5 ms | 0 |
+
+That points to ghosts, but does not prove it: the updates and the login fell into the making of one as well, and it goes on for two thirds of the time.
+
+**Did the priority make it worse?** Ticks of more than 90 ms were not seen in the measurement before it. In the [direct comparison](#priority-for-the-simulations) there was no sign of that: the latest tick was 48 ms with it and 84 ms without. But one unexplained moment is too little to rule it out.
+
+### Before the priority
+
+**It was close, but not within the limits.** Measured on 30 December 2026 at 10:45 PM EST with commit `1e627c0`, beside the installed game, which has had the cheap health check since that evening. Nothing was missing.
 
 | | Round 1 | Round 2 | Round 3 | Allowed |
 | --- | --- | --- | --- | --- |
@@ -28,7 +61,7 @@ Before the cheap check, 720 of 351,000 ticks were more than 10 ms late. Now it i
 | While a ghost was made (19 minutes) | **2.07, 2.14, 2.20 ms** | **14, 20, 20 ms** | 35 of 222,000 |
 | At other times (11 minutes) | 1.40, 1.43, 1.47 ms | 9, **19**, **20 ms** | 16 of 128,000 |
 
-- **Ghosts are now what puts the 99 % over the limit.** Without them it holds with room to spare.
+- **Ghosts are what puts the 99 % over the limit.** Without them it holds with room to spare.
 - **Single late ticks have another cause as well.** Without ghosts, one round was within all limits, and two had 5 and 11 ticks that were too late. What had the processor then was not written down in this measurement, so it was [looked for afterwards](#where-single-late-ticks-come-from).
 - **The game itself should hardly ever make a ghost while two people drive.** The builder does one job after the other, a race begins only when its own job is done, and nobody can order a third one. This follows from the code and was not tested on its own. The measurement makes ghosts for 63 % of the time all the same, so it is stricter than the game there. It was left that way, because the conditions were not to be relaxed.
 
@@ -58,7 +91,33 @@ So part of it is made by the measurement. Without the host and without what only
 
 **The host decides more than was thought.** In all eleven rounds on this server so far it took between 0.1 and 1.1 % of the time. The four in which it took more than 0.5 % all had ticks 39 to 100 ms late. Of the five rounds with the cheap health check, one was like that.
 
-**What could still be tried:** the simulations could go before everything else on the server, so that health checks, Docker and the builder wait for them and not the other way round. That costs nothing and leaves the game as it is, but it has not been tried, and it does not help against the host.
+### Priority for the simulations
+
+Since then, a simulation asks for more of the processor than what else runs in the game's container: `nice -5`. That is an ordinary preference, not a real-time rule, and everything else still gets its share. The container needs no extra rights for it, only the line `ulimits` in [compose.yaml](../deploy/compose.yaml). Taking that line away undoes it. The builder of courses and ghosts stays last, as before.
+
+**Old against new on the server,** on 31 December 2026 at 12:30 AM EST: two races of 15 minutes with two players and ghosts, in which both simulations got another priority every 8 seconds, in random order. So all of them saw the same races, the same work and the same host. In the second race there was much more short other work than the server ever has, every one to three seconds: health checks, starts of Python, and 90 ms of computing.
+
+| | Nice 0, as before | Nice -5 | Nice -10 |
+| --- | --- | --- | --- |
+| **Normal race** | | | |
+| Moments with ticks more than 10 ms late (ticks) | 2 (3) | 1 (7) | 0 |
+| Ticks late: 99 % within | 1.98 ms | 1.98 ms | 1.71 ms |
+| States more than 15 ms late | 0.04 % | 0.09 % | 0.08 % |
+| Longest gaps between two states, 99.9 % within | 18.1 ms | 18.9 ms | 19.8 ms |
+| Input until it is seen in a state, 99 % within | 13.7 ms | 14.0 ms | 14.0 ms |
+| **With much short other work** | | | |
+| Moments with ticks more than 10 ms late (ticks) | 50 (420) | 18 (123) | 10 (62) |
+| Ticks late: 99 % within | 7.6 ms | 3.5 ms | 3.2 ms |
+| States more than 15 ms late | 1.13 % | 0.86 % | 0.75 % |
+| Longest gaps between two states, 99.9 % within | 27.9 ms | 29.6 ms | 32.1 ms |
+| Input until it is seen in a state, 99 % within | 17.9 ms | 19.6 ms | 20.3 ms |
+
+The host took 0.3 % of the time in both races, about the same from each priority: 1.7 to 2.0 s in the first one and 1.4 to 1.9 s in the second. None of the ticks over 10 ms were beside a moment in which it took much.
+
+- **It helps against short other work:** about a third of the late moments are left. In the normal race there are too few of them to tell the priorities apart.
+- **It has a price:** the service that sends the states now waits for the simulations a little more often. With the added work, 99 % of the inputs were seen 1.7 ms later than before. In the normal race that was 0.3 ms, which is within chance. Half of all inputs are seen after 9.7 ms, as before.
+- **-10 would take more from the service** for a gain over -5 that is within chance. So it is -5.
+- On GitHub's computers, four races of 15 minutes showed no difference between the priorities, and asking for shorter turns of 1 ms did not help either.
 
 ### The first try, with the old health check beside it
 
@@ -225,6 +284,8 @@ deploy/gcp/apex.sh measured     # how far it is, and its results
 ```
 
 It takes about 40 minutes. It builds the version beside the installed one and runs it in containers of its own, with laps of its own. It only begins when the game says that nobody plays. The game stays as it is and can be played: as soon as somebody begins, or the game gives no clear answer any more, the measurement ends. An update waits until it is over. Before it touches anything, it looks whether the server has the commands that it needs. All of them come with Debian or are installed by `startup.sh`. `jq` is not among them.
+
+Two things from outside have disturbed a round so far. Debian installs its daily updates between 6 and 7 AM UTC (1 to 2 AM EST), so begin at another time. And a login can end minutes after the person has left, so log out some minutes before, and stay out until it is over.
 
 On any computer: `uv run python -m tools.measure_sessions --help`.
 
