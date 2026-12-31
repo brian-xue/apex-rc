@@ -29,8 +29,36 @@ Before the cheap check, 720 of 351,000 ticks were more than 10 ms late. Now it i
 | At other times (11 minutes) | 1.40, 1.43, 1.47 ms | 9, **19**, **20 ms** | 16 of 128,000 |
 
 - **Ghosts are now what puts the 99 % over the limit.** Without them it holds with room to spare.
-- **Single late ticks have another cause as well.** Without ghosts, one round was within all limits, and two had 5 and 11 ticks that were too late. What had the processor then was not written down in this measurement.
+- **Single late ticks have another cause as well.** Without ghosts, one round was within all limits, and two had 5 and 11 ticks that were too late. What had the processor then was not written down in this measurement, so it was [looked for afterwards](#where-single-late-ticks-come-from).
 - **The game itself should hardly ever make a ghost while two people drive.** The builder does one job after the other, a race begins only when its own job is done, and nobody can order a third one. This follows from the code and was not tested on its own. The measurement makes ghosts for 63 % of the time all the same, so it is stricter than the game there. It was left that way, because the conditions were not to be relaxed.
+
+### Where single late ticks come from
+
+Two more rounds of ten minutes with two races and without ghosts, on 30 December 2026 at 11:29 PM EST, with the same commit in the same containers. This time a small program wrote down, 20 times a second, what every process and every service of the server used, and what Google's host took away.
+
+| | Round 1 | Round 2 | Allowed |
+| --- | --- | --- | --- |
+| Ticks late: 99 % within | 1.89 ms | **2.42 ms** | 2 ms |
+| Latest tick | **19 ms** | **39 ms** | 10 ms |
+| States more than 15 ms late | 0.04 % | **0.29 %** | 0.1 % |
+| Ticks more than 10 ms late | 7 of 117,000 | 123 of 117,000 | |
+| Time that the host took away | 0.2 % | 0.9 % | |
+
+Every one of the 130 ticks fell into one of two kinds of moments. In all the rest, about 89 % of the time, the latest tick was 9 ms late, and 99 % were within 1.6 ms.
+
+- **The host took the processor away: 107 of the 130,** all in the second round. After seven minutes, with the load as before, Google's host began to take 1 to 4 % of the time, and in the worst moments nearly half of it for 0.3 s. Nothing in the game can prevent that. The machine type of this server is one whose processors [Google shares out as needed](https://cloud.google.com/blog/products/compute/understanding-dynamic-resource-management-in-e2-vms), and it says itself that the slowest 1 % or 0.1 % can differ there.
+- **Something else on the server needed the processor for a moment: 23 of the 130,** in nine moments. With two races the core has no room for 60 to 130 ms of other work at once.
+  - 8 ticks in five moments: health checks, the installed game's and the measured one's, with everything that Docker does for them. In one of them the measuring program ran as well.
+  - 12 ticks in two moments: the measuring program itself, which reads the memory of all processes every 10 s.
+  - 3 ticks in two moments: the end of a login of the person who measured, once together with the timer for updates.
+
+So part of it is made by the measurement. Without the host and without what only measuring causes, both rounds had 99 % within 1.8 ms, but still a tick of 12 and one of 13 ms.
+
+**What this does not say:** which of these the 16 ticks of the measurement above were. The host took little then (0.1 to 0.3 %), the journal of the server shows nothing at those of the third round, and they do not follow the 10 s of the measuring program.
+
+**The host decides more than was thought.** In all eleven rounds on this server so far it took between 0.1 and 1.1 % of the time. The four in which it took more than 0.5 % all had ticks 39 to 100 ms late. Of the five rounds with the cheap health check, one was like that.
+
+**What could still be tried:** the simulations could go before everything else on the server, so that health checks, Docker and the builder wait for them and not the other way round. That costs nothing and leaves the game as it is, but it has not been tried, and it does not help against the host.
 
 ### The first try, with the old health check beside it
 
