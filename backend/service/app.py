@@ -184,11 +184,14 @@ def create(sessions: int = SESSIONS) -> FastAPI:
             return await ws.close(4403, "only from its own page, signed in" if deployed else "only from this computer")
         await ws.accept()
         wanted = ws.query_params.get("attempt")
-        p = game().place_of(wanted) if wanted else next((p for p in game().places if p.player is None), game().places[0])  # tools that know only one place do not say which race they mean
+        empty = [p for p in game().places if p.player is None]
+        p = game().place_of(wanted) if wanted else max(empty, key=lambda p: p.kept_until, default=game().places[0])  # tools do not say which race they mean: the one ordered last that waits for its page
         if p is None and any(p.player is None for p in game().places):
             return await ws.close(4410, "Another race has been started since")
         if p is None or p.player is not None:
             return await ws.close(4409, "The game is already open in another window")
+        if why := p.too_late():
+            return await ws.close(4408, why)
         me, mine = Player(ws), p.order.get("attempt")
         p.enter(me)
         sender = asyncio.create_task(me.send_forever())

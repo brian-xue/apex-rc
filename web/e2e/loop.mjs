@@ -1,8 +1,8 @@
 // Clicks through the whole game in Chrome: race, compare, records, replay, export, delete, watch, custom AI, personal best. Start the game first.
 import assert from "node:assert/strict";
-import { open } from "./page.mjs";
+import { drivesOn, open } from "./page.mjs";
 
-const { b, p, problems, url, shot, click, driving, pause, restart, slow, failed } = await open();
+const { b, p, problems, url, shot, click, driving, pause, restart, slow, failed, pauses } = await open();
 try {
   await p.goto(url);
   // a race that ends in a wall, and the comparison with the ghost
@@ -92,10 +92,11 @@ try {
   await driving();
   await pause();
   const tick = await p.evaluate(() => carGame.game.newest.tick);
-  const second = await p.context().newPage(); // another window gets no race, and the first one goes on
+  const first = await p.evaluate(() => carGame.game.newest.attempt), second = await p.context().newPage(); // another window gets a race of its own, and the first one goes on
+  await drivesOn(second, pauses);
   await second.goto(url);
   await second.getByRole("button", { name: /^Start / }).click();
-  await second.getByRole("alert").getByText("in use in another window").waitFor({ timeout: 10000 });
+  await second.waitForFunction((first) => carGame.game?.newest?.phase === "driving" && carGame.game.newest.attempt !== first, first, { timeout: 40000 });
   await second.close();
   await click("Drive on");
   await p.evaluate(() => { globalThis.driveOn = true; });

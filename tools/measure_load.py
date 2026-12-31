@@ -12,6 +12,7 @@ that reach the bot: a gap is the time between two of them, 10 ms when nothing di
 from __future__ import annotations
 
 import argparse
+import array
 import asyncio
 import collections
 import contextlib
@@ -34,44 +35,56 @@ from time import perf_counter
 import numpy as np
 
 from .bot import Bot, http
+from .complete import lap
 
 LINUX = sys.platform == "linux"
 FRESH = ("Hockenheim", "Melbourne", "Montreal", "Nuerburgring", "Sepang", "Shanghai", "Silverstone", "Sochi", "Spa", "YasMarina", "Zandvoort", "Oschersleben")
 LEVEL = dict(level="normal")
+READY_S = 120  # until the first simulation of a fresh service has come up
 AROUND_S = 0.25  # a gap belongs to an operation when it begins between its start and this long after its end
 
 
 # ---------------------------------------------------------------- inside the service
 def simulation(*args):
-    """The game's own simulation process. Leaves behind how late every tick was, and how long it took."""
+    """The game's own simulation process. Leaves behind how late every tick was, how long it took, and when Python's garbage collector ran. In plain arrays, which that does not have to look through."""
     from backend.simulation import worker
 
     where = pathlib.Path(os.environ["APEX_TICKS"])
-    make, kept = worker.Race, []
+    make, kept, collected, began = worker.Race, [], array.array("d"), [0.0]
 
     class Log(collections.deque):
         def append(self, x):
             super().append(x)
-            self.into.append((self.race.id, self.race.k, x, perf_counter()))
+            self.into.extend((self.race.n, self.race.k, x, perf_counter()))
 
     def race(*a, **k):
         r = make(*a, **k)
         for name in ("late", "work"):
             z = Log(maxlen=60_000)
-            z.race, z.into = r, []
+            z.race, z.into = r, array.array("d")
             setattr(r, name, z)
         kept.append(r)
         return r
 
+    def collecting(phase, info):
+        if phase == "start":
+            began[0] = perf_counter()
+        elif (took := perf_counter() - began[0]) > 0.001:
+            collected.extend((began[0], took, info["generation"]))
+
     worker.Race = race
+    gc.callbacks.append(collecting)
     try:
         worker.main(*args)
     finally:
-        where.write_text(json.dumps([dict(late=r.late.into, work=r.work.into) for r in kept]))
+        if kept:  # a place that nobody has used says nothing
+            rows = lambda z, n: np.array(z).reshape(-1, n).tolist()  # noqa: E731
+            where.with_name(f"{where.stem}-{os.getpid()}.json").write_text(json.dumps(dict(races=[dict(late=rows(r.late.into, 4), work=rows(r.work.into, 4)) for r in kept], collected=rows(collected, 3))))
 
 
 def inside(port: int):
-    """The service with two additions: ``POST /v1/measure/save`` saves a lap as if one had just ended, and with APEX_LOOK it writes down what it does when it stands still."""
+    """The service with additions: ``/v1/measure/save`` saves a lap as if one had just ended, ``/v1/measure/build`` has the builder make a course and a ghost for nobody,
+    ``/v1/measure/processes`` names the processes, and with APEX_LOOK it writes down what it does when it stands still."""
     import uvicorn
 
     from backend.paths import data_dir
@@ -83,12 +96,20 @@ def inside(port: int):
     sys.modules["backend.simulation.worker"].main = simulation
     app = service.create()
 
-    f = next((data_dir() / "ghosts").glob("[!.]*"), None)
-    lap = unpack(f.read_bytes()) if f else None  # now: later it would be a disturbance of its own
+    laps = []
+
+    def find():
+        for f in [] if laps else (data_dir() / "ghosts").glob("[!.]*"):
+            if not lap((z := unpack(f.read_bytes()))[1]):  # only one that counts may be saved as one that counts
+                laps.append(z)
+                break
+
+    find()  # now, if there is one: later it is a disturbance of its own
 
     @app.post("/v1/measure/save")
     async def save():
-        table, meta = lap
+        find()
+        table, meta = laps[0]
         g, name = app.state.game, f"made-{time.time_ns()}"
         g = g.places[0] if hasattr(g, "places") else g
         about = dict(mode="race", handling="simcade", record_class="made", event=dict(meta["event"], key="made"), outcome="finished", valid=True, reason=None, ranked=True, laps=[], lap_time=meta["lap_time"], splits=meta["splits"],
@@ -97,9 +118,20 @@ def inside(port: int):
         await asyncio.gather(*getattr(app.state.game, "saving", ()))
         return dict(saved=name)
 
+    @app.post("/v1/measure/build")
+    async def build(order: dict):
+        g = app.state.game
+        return dict(course=str(await g.builder.ask("build", dict(order, attempt="nobody"), g.shelf)))
+
+    @app.get("/v1/measure/processes")
+    async def processes():
+        g = app.state.game
+        pid = lambda x: x.link and x.link.process.pid  # noqa: E731
+        return dict(places=[pid(p) for p in g.places], up=[p.up for p in g.places], builder=pid(g.builder), packer=pid(g.packer))
+
     if where := os.environ.get("APEX_LOOK"):
         watched(app, pathlib.Path(where))
-    app.router.routes.insert(0, app.router.routes.pop(next(i for i, r in enumerate(app.router.routes) if getattr(r, "path", "") == "/v1/measure/save")))  # before the files of the page
+    app.router.routes.sort(key=lambda r: not getattr(r, "path", "").startswith("/v1/measure/"))  # before the files of the page
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning", ws_per_message_deflate=False)
 
 
@@ -120,12 +152,13 @@ def watched(app, where: pathlib.Path, more_than_s=0.012):
                 seen.append((last[0], now, {k: " < ".join(f"{pathlib.Path(z.filename).stem}.{z.name}:{z.lineno}" for z in reversed(traceback.extract_stack(f)[-5:])) for k, f in sys._current_frames().items() if k != me}))
 
     async def alive():
+        used = time.process_time()
         while True:
             await asyncio.sleep(0.005)
-            now = perf_counter()
+            now, cpu = perf_counter(), time.process_time()
             if now - last[0] > more_than_s:
-                stalls.append((last[0], now - last[0]))
-            last[0] = now
+                stalls.append((last[0], now - last[0], cpu - used))  # little processor time: the computer did not let the process run
+            last[0], used = now, cpu
 
     @contextlib.asynccontextmanager
     async def life(a):
@@ -228,24 +261,30 @@ def many_laps(home: pathlib.Path):
 
 # ---------------------------------------------------------------- one operation against a service of its own
 @contextlib.contextmanager
-def served(home, a, ticks: pathlib.Path, look: pathlib.Path | None = None):
+def served(home, a, ticks: pathlib.Path, look: pathlib.Path | None = None, port: int = 0):
     with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", port))
         port = s.getsockname()[1]
     env = dict(os.environ, CAR_GAME_HOME=str(home), CAR_GAME_STALE_INPUT_MS="400", APEX_TICKS=str(ticks), **(dict(APEX_LOOK=str(look)) if look else {}))
     pin = ["taskset", "-c", a.server_cpus] if LINUX and a.server_cpus else []
     p = subprocess.Popen([*pin, sys.executable, "-c", f"from tools.measure_load import inside; inside({port})"], env=env)
     base = f"http://127.0.0.1:{port}"
     try:
-        for _ in range(1200):
+        end = time.monotonic() + READY_S
+        while True:
             with contextlib.suppress(OSError):
                 if http(base, "/v1/ready")["ready"]:
                     break
             if p.poll() is not None:
                 raise SystemExit("the service has ended")
+            if time.monotonic() > end:
+                raise SystemExit(f"the service was not ready after {READY_S} s")
             time.sleep(0.1)
         SERVICES[base] = p.pid
         yield base
+        if p.poll() is not None:
+            raise SystemExit("the service has ended")
     finally:
         p.terminate()
         try:
@@ -257,10 +296,10 @@ def served(home, a, ticks: pathlib.Path, look: pathlib.Path | None = None):
 SERVICES: dict[str, int] = {}
 
 
-def memory(base: str) -> list[int]:
-    """Linux: what the service and each of its processes take, with what they share divided among them. [MB]"""
+def family(base: str) -> set[int]:
+    """Linux: the service and all processes that it has started."""
     if not LINUX:
-        return []
+        return set()
     parents = {}
     for f in pathlib.Path("/proc").glob("[0-9]*/stat"):
         with contextlib.suppress(OSError):
@@ -268,11 +307,19 @@ def memory(base: str) -> list[int]:
     mine = {SERVICES[base]}
     while more := {c for c, p in parents.items() if p in mine} - mine:
         mine |= more
-    out = []
-    for pid in mine:
-        with contextlib.suppress(OSError):
-            out.append(round(int(next(z for z in pathlib.Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines() if z.startswith("Pss:")).split()[1]) / 1024))
-    return sorted(out, reverse=True)
+    return mine
+
+
+def takes(pid: int) -> list[float]:
+    """[MB], with what it shares divided among those that share it. Nothing if it has just ended. The kernel needs about 5 ms on the server to add this up."""
+    with contextlib.suppress(OSError):
+        return [int(next(z for z in pathlib.Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines() if z.startswith("Pss:")).split()[1]) / 1024]
+    return []
+
+
+def memory(base: str) -> list[float]:
+    """Linux: what the service and each of its processes take. [MB]"""
+    return sorted((x for pid in family(base) for x in takes(pid)), reverse=True)
 
 
 def spread(z, digits=1) -> dict:
@@ -308,7 +355,7 @@ def one(name: str, home, a, cpus) -> dict:
         while not isinstance(z := said.get(timeout=60), dict):
             pass
         p.join(10)
-        used = memory(base)
+        used = [round(x) for x in memory(base)]
     if "failed" in z:
         return dict(failed=z["failed"])
     out = felt(z, calls)
@@ -333,9 +380,9 @@ def felt(z, calls) -> dict:
 
 def first_ticks(f: pathlib.Path) -> dict:
     """The first ten after GO of the first race in this process, and all that were driven."""
-    if not f.is_file():
+    if not (all_ := sorted(f.parent.glob(f"{f.stem}-*.json"))):
         return {}
-    r = json.loads(f.read_text())
+    r = json.loads(all_[0].read_text())["races"]
     if not r or not r[0]["late"]:
         return {}
     late, work = r[0]["late"], [w for z in r for w in z["work"] if w[1] >= 0]
@@ -347,13 +394,13 @@ def first_ticks(f: pathlib.Path) -> dict:
 def seen(z, calls) -> dict:
     """Of the stalls that belong to the operation: how long, how much of it was the garbage collector, and what the threads were doing."""
     out = []
-    for t, took in z["stalls"]:
+    for t, took, cpu in z["stalls"]:
         k = next((k for k, (t0, t1) in enumerate(calls) if t0 - 0.02 <= t + took and t <= t1 + AROUND_S), None)
         if k is None:
             continue
         gc_ms = sum(d for s, d, _ in z["collected"] if t - 0.001 <= s <= t + took) * 1e3
         what = collections.Counter(("loop: " if int(i) == z["main"] else "thread: ") + stack for s, _, all_ in z["seen"] if s == t for i, stack in all_.items() if not stack.startswith(("threading.wait", "thread._worker", "connection._recv", "connection.recv", "runners.run")))
-        out.append(dict(call=k, ms=round(took * 1e3, 1), collector_ms=round(gc_ms, 1), stacks=[(n, w) for w, n in what.most_common(3)]))
+        out.append(dict(call=k, ms=round(took * 1e3, 1), processor_ms=round(cpu * 1e3, 1), collector_ms=round(gc_ms, 1), stacks=[(n, w) for w, n in what.most_common(3)]))
     return dict(stalls=out, collector=[dict(ms=round(d * 1e3, 1), generation=g) for _, d, g in z["collected"]][:40])
 
 
