@@ -343,8 +343,8 @@ def test_a_round_that_takes_too_long(server):
 
 def test_what_does_not_want_to_end_is_ended_too(server):
     s = server((200, NOBODY))
-    r = s("measure.sh", s.new, APEX_CHECKS_S="1", FAKE_MEASURES="50", FAKE_STUBBORN="1")
-    assert r.returncode == 2 and "Took more than 1 s: checks" in r.stderr and free(s) and not lives(s), r
+    r = s("measure.sh", s.new, APEX_CHECKS_S="5", FAKE_MEASURES="50", FAKE_STUBBORN="1")  # time enough to start, also on a slow computer: else there is nothing stubborn
+    assert r.returncode == 2 and "Took more than 5 s: checks" in r.stderr and free(s) and not lives(s), r
 
 
 def test_a_container_that_stays_is_said(server):
