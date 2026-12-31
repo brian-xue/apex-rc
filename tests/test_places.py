@@ -472,7 +472,8 @@ def test_a_closed_game_revives_no_expired_race(home):
         async def hears(what):
             async with asyncio.timeout(20):
                 while what not in ((m := json.loads(await ws.recv()))["type"], m.get("event")):
-                    pass
+                    if m.get("event") == "held":  # the computer stood still in the countdown, so the start waits: the player goes on
+                        await ws.send('{"type":"resume"}')
 
         async with live(base, await ordered(base, window)) as ws:
             await ws.send('{"type":"start"}')
