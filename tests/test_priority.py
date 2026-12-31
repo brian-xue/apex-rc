@@ -20,8 +20,10 @@ def test_without_leave_nothing_changes():
     assert subprocess.run([sys.executable, "-c", SAYS], capture_output=True, text=True, check=True).stdout.split() == [str(before), "0"]
 
 
-def test_it_is_a_small_preference(monkeypatch):
+@pytest.mark.parametrize("before, asks", [(0, [-5]), (5, [-5]), (-5, []), (-10, [])])
+def test_it_is_a_small_preference_and_never_less_than_before(monkeypatch, before, asks):
     asked = []
+    monkeypatch.setattr(os, "getpriority", lambda *_: before)
     monkeypatch.setattr(os, "setpriority", lambda *a: asked.append(a))
     worker.go_first()
-    assert asked == [(os.PRIO_PROCESS, 0, -5)]
+    assert asked == [(os.PRIO_PROCESS, 0, n) for n in asks]

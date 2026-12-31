@@ -262,7 +262,8 @@ def go_first():
     """An ordinary process, but preferred. Threads that start later inherit it. It needs leave: ``ulimits`` in deploy/compose.yaml. Without that, as on a computer of one's
     own, everything stays as it is."""
     with contextlib.suppress(OSError):
-        os.setpriority(os.PRIO_PROCESS, 0, NICE)
+        if os.getpriority(os.PRIO_PROCESS, 0) > NICE:  # who has started all of this with more keeps it
+            os.setpriority(os.PRIO_PROCESS, 0, NICE)
 
 
 def main(pipe):

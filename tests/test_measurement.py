@@ -191,8 +191,12 @@ def test_the_memory_is_read_as_often_as_before(monkeypatch):
     monkeypatch.setattr(measure_sessions, "family", lambda _: {1, 2, 3})
     monkeypatch.setattr(measure_sessions, "takes", lambda pid: [100.0 * pid])
     monkeypatch.setattr(measure_sessions, "behind_the_game", lambda: None)
-    used = looks("x", 1.5, 0.5)
-    assert used == [[100.0, 200.0, 300.0]] * 3 and complete.measured(used, 3, 1.5, 0.5) == []
+    now, at = [50.0], []
+    monkeypatch.setattr(measure_sessions, "perf_counter", lambda: now[0])
+    monkeypatch.setattr(measure_sessions.time, "sleep", lambda s: (at.append(s), now.__setitem__(0, now[0] + s)))
+    used = looks("x", 600, 10)
+    assert used == [[100.0, 200.0, 300.0]] * 60 and complete.measured(used, 3, 600, 10) == []
+    assert now[0] == pytest.approx(650.3) and at[:5] == pytest.approx([10, 0.1, 0.1, 0.1, 9.7])
 
 
 def test_from_an_input_to_the_state_that_knows_it():
