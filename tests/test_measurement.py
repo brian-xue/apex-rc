@@ -16,7 +16,19 @@ import numpy as np
 import pytest
 
 from tools import complete, measure_sessions
-from tools.measure_sessions import LIMITS, at_most, felt, shown, ticks, until, verdict
+from tools.measure_sessions import (
+    LIMITS,
+    Host,
+    at_most,
+    beside_host,
+    felt,
+    looks,
+    moments,
+    shown,
+    ticks,
+    until,
+    verdict,
+)
 
 T0, SECONDS = 1000.0, 60.0
 
@@ -131,6 +143,61 @@ def test_memory_is_not_rounded_on_the_way(monkeypatch):
     monkeypatch.setattr(measure_load.pathlib.Path, "read_text", lambda self: files[str(self)])
     monkeypatch.setitem(measure_load.SERVICES, "x", 7)
     assert measure_load.memory("x") == [2048400 / 1024] and 2000 < sum(measure_load.memory("x")) < 2000.5
+
+
+# ---------------------------------------------------------------- what else is told
+def written(folder, late, work):
+    (folder / "ticks-1.json").write_text(json.dumps(dict(races=[dict(late=late, work=work)], collected=[])))
+    return folder
+
+
+def test_the_work_before_a_late_tick_is_that_of_the_tick_before(tmp_path):
+    """The simulation writes down how late tick k is with the number k, and its work after it, with k + 1."""
+    late = [[0, k, 0.012 if k == 7 else 0.0, T0 + 0.01 * k] for k in range(10)]
+    work = [[0, k + 1, 0.001 * (k + 1), T0 + 0.01 * k] for k in range(10)]  # tick 6 took 7 ms
+    (m,) = moments(dict(began=T0 - 1, made=[], heard=[]), written(tmp_path, late, work))
+    assert (m["tick"], m["work_before_ms"], m["ms"]) == (7, 7.0, 12.0)
+
+
+def test_late_ticks_are_told_also_beside_longer_gaps(tmp_path):
+    late = [[0, 100 * k, 0.011, T0 + k] for k in range(5)]
+    came = [x for k in range(60) for x in (T0 + 0.05 * k, 0, k)]
+    kinds = [m["what"] for m in moments(dict(began=T0 - 1, made=[], heard=[dict(came=came)]), written(tmp_path, late, []))]
+    assert kinds.count("tick") == 5 and kinds.count("gap") == 40
+
+
+def host(at, taken):
+    h = Host()
+    h.at.extend(at)
+    h.taken.extend(taken)
+    return h
+
+
+def test_what_the_host_took_away():
+    h = host([10.0, 10.1, 10.2, 10.3, 10.4], [500, 500, 530, 530, 540])
+    assert h(10.15, 10.16) == 30 and h(10.31, 10.32) == 10 and h(0, 99) == 40 and Host()(0, 99) == 0
+
+
+def test_the_host_explains_but_excuses_nothing(tmp_path):
+    late = [[0, k, 0.012 if k in (50, 90) else 0.001, T0 + 0.01 * k] for k in range(100)]
+    h = host([T0 + 0.1 * k for k in range(-2, 12)], [0] * 7 + [100] * 7)
+    z = beside_host(written(tmp_path, late, []), T0, T0 + 1, h)
+    assert (z["taken"]["more_than_10_ms"], z["else"]["more_than_10_ms"]) == (1, 1) and z["taken"]["late_ms"]["n"] + z["else"]["late_ms"]["n"] == 100
+    assert ticks(tmp_path)[0]["late_ms"]["max"] == pytest.approx(12) and ticks(tmp_path)[0]["more_than_10_ms"] == 2  # what the verdict looks at
+
+
+def test_the_memory_is_read_as_often_as_before(monkeypatch):
+    """One process after the other now, but each of them every time."""
+    monkeypatch.setattr(measure_sessions, "family", lambda _: {1, 2, 3})
+    monkeypatch.setattr(measure_sessions, "takes", lambda pid: [100.0 * pid])
+    monkeypatch.setattr(measure_sessions, "behind_the_game", lambda: None)
+    used = looks("x", 1.5, 0.5)
+    assert used == [[100.0, 200.0, 300.0]] * 3 and complete.measured(used, 3, 1.5, 0.5) == []
+
+
+def test_from_an_input_to_the_state_that_knows_it():
+    z, _ = person()
+    assert felt(dict(z, answered=[T0 + 1, 0.012, T0 + 2, 0.018]))["input_ms"]["max"] == pytest.approx(18) and felt(z)["input_ms"] == {}
 
 
 # ---------------------------------------------------------------- nothing waits for ever

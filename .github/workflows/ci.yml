@@ -133,8 +133,15 @@ jobs:
           for i in $(seq 60); do at "${mine[@]}" "https://localhost/v1/attempts/$id"; [ "$(jq -r .status "$RUNNER_TEMP/answer")" = preparing ] || break; sleep 1; done
           jq -e '.status == "ready" and .ghost_meta.valid' "$RUNNER_TEMP/answer"
           docker exec apex-rc-game-1 car-game backup | tar -tz | grep -q records.sqlite
-      - name: The builder takes only the time that nobody else wants, also without any rights
-        run: docker exec apex-rc-game-1 python -c "import os; print(sorted(p for p in map(int, filter(str.isdigit, os.listdir('/proc'))) if os.sched_getscheduler(p) == os.SCHED_IDLE)[0])"
+      - name: The simulations go first and the builder last, by ordinary rules and without any rights
+        run: |
+          docker exec apex-rc-game-1 python -c "
+          import os
+          all_ = [(os.sched_getscheduler(p), os.getpriority(os.PRIO_PROCESS, p)) for p in map(int, filter(str.isdigit, os.listdir('/proc'))) if p != os.getpid()]
+          print(all_)
+          assert sum(z == (os.SCHED_OTHER, -5) for z in all_) == 2, all_
+          assert sum(z[0] == os.SCHED_IDLE for z in all_) == 1 and not [z for z in all_ if z[0] not in (os.SCHED_OTHER, os.SCHED_IDLE) or z[1] < -5], all_"
+          docker exec apex-rc-game-1 grep -E '^Cap(Prm|Eff|Bnd|Amb):' /proc/1/status | grep -v '0000000000000000$' && exit 1 || true
       - name: Update it as the server does, go back, and never disturb a race
         run: |
           git config uploadpack.allowFilter true && git fetch -q --unshallow # to be cloned from, like GitHub

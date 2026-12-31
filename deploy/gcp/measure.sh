@@ -122,8 +122,10 @@ main() {
 
   to=$ROOT/measured/${commit:0:12}-$(date -u +%Y%m%dT%H%M%SZ)
   mkdir "$to"
-  # As in deploy/compose.yaml, only without any network: the players are in there, too
-  docker run -d --name "$NAME" ${CPUS:+--cpuset-cpus "$CPUS"} --init --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --network none --add-host game:127.0.0.1 \
+  # As in deploy/compose.yaml, only without any network: the players are in there, too. And without a health check: the installed game has the same one, and it has only one
+  local check=--no-healthcheck
+  [ -z "$ALONE" ] || check=''
+  docker run -d --name "$NAME" ${CPUS:+--cpuset-cpus "$CPUS"} --init --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --ulimit nice=25 $check --network none --add-host game:127.0.0.1 \
     -v "$source/tools:/app/tools:ro" -v "$NAME-data:/data" -v "$NAME-cache:/cache" "$NAME" sleep infinity >/dev/null
   docker run -d --name "$NAME-proxy" ${CPUS:+--cpuset-cpus "$CPUS"} --network "container:$NAME" --read-only --tmpfs /data --tmpfs /config --cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges:true \
     -e APEX_HOST=localhost -v "$source/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11.9-alpine >/dev/null

@@ -70,6 +70,7 @@ elif a[:2] == ["compose", "-f"] and a[3] == "up":
     log("up")
 elif a[0] == "run":
     log("run")
+    (where / "started").open("a").write(" ".join(a) + "\n")
     time.sleep(float(os.environ.get("FAKE_STARTS", 0)))
 elif a[:2] == ["rm", "-f"]:
     log("rm " + " ".join(a[2:]))
@@ -271,6 +272,24 @@ def test_a_measurement_needs_a_game_that_runs(server, what):
     s = server((200, NOBODY))
     (s.fake / what).touch()
     assert "nothing was done" in s("measure.sh", s.new, "1", "1").stderr and s.log == ""
+
+
+def test_what_is_measured_may_do_what_the_game_may():
+    """The same rights, and the same preference for the simulations. No more: not one capability."""
+    game, measured = ((REPO / f).read_text() for f in ("deploy/compose.yaml", "deploy/gcp/measure.sh"))
+    game = game[:game.index("  caddy:\n    image")]
+    assert "ulimits: { nice: 25 }" in game and "--ulimit nice=25" in measured
+    assert "cap_drop: [ALL]" in game and "cap_add" not in game and "no-new-privileges:true" in game and "privileged" not in game.replace("no-new-privileges", "")
+
+
+def started(s):
+    return next(z for z in (s.fake / "started").read_text().splitlines() if "--name apex-measure " in z).split()
+
+
+def test_the_measured_game_has_no_health_check_beside_that_of_the_installed_one(server):
+    s = server((200, NOBODY))
+    s("measure.sh", s.new, "1", "1")
+    assert "--no-healthcheck" in started(s) and "nice=25" in started(s)
 
 
 def test_a_measurement_while_nobody_plays(server):

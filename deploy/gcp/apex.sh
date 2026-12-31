@@ -126,7 +126,7 @@ measure() { # [commit] [rounds] [minutes]. It goes on when this computer is gone
   installed
   remote "sudo install -m 0755 /dev/stdin /srv/apex-rc/measure.sh" <deploy/gcp/measure.sh
   # measure.sh ends itself long before RuntimeMaxSec, also after waiting for an update. That is only for a script that hangs
-  remote "sudo systemd-run --collect --unit apex-rc-measure --property RuntimeMaxSec=$((95 + rounds * (minutes + 5)))min --setenv APEX_REPOSITORY=$REPOSITORY /srv/apex-rc/measure.sh $commit $rounds $minutes"
+  remote "sudo systemd-run --collect --unit apex-rc-measure --property RuntimeMaxSec=$((95 + rounds * (minutes + 5)))min --property CPUWeight=20 --setenv APEX_REPOSITORY=$REPOSITORY /srv/apex-rc/measure.sh $commit $rounds $minutes"
   echo "To look: deploy/gcp/apex.sh measured. To end it: deploy/gcp/apex.sh ssh 'sudo systemctl stop apex-rc-measure'"
 }
 

@@ -296,10 +296,10 @@ def served(home, a, ticks: pathlib.Path, look: pathlib.Path | None = None, port:
 SERVICES: dict[str, int] = {}
 
 
-def memory(base: str) -> list[float]:
-    """Linux: what the service and each of its processes take, with what they share divided among them. [MB]"""
+def family(base: str) -> set[int]:
+    """Linux: the service and all processes that it has started."""
     if not LINUX:
-        return []
+        return set()
     parents = {}
     for f in pathlib.Path("/proc").glob("[0-9]*/stat"):
         with contextlib.suppress(OSError):
@@ -307,11 +307,19 @@ def memory(base: str) -> list[float]:
     mine = {SERVICES[base]}
     while more := {c for c, p in parents.items() if p in mine} - mine:
         mine |= more
-    out = []
-    for pid in mine:
-        with contextlib.suppress(OSError):
-            out.append(int(next(z for z in pathlib.Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines() if z.startswith("Pss:")).split()[1]) / 1024)
-    return sorted(out, reverse=True)
+    return mine
+
+
+def takes(pid: int) -> list[float]:
+    """[MB], with what it shares divided among those that share it. Nothing if it has just ended. The kernel needs about 5 ms on the server to add this up."""
+    with contextlib.suppress(OSError):
+        return [int(next(z for z in pathlib.Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines() if z.startswith("Pss:")).split()[1]) / 1024]
+    return []
+
+
+def memory(base: str) -> list[float]:
+    """Linux: what the service and each of its processes take. [MB]"""
+    return sorted((x for pid in family(base) for x in takes(pid)), reverse=True)
 
 
 def spread(z, digits=1) -> dict:
