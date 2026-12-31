@@ -217,6 +217,29 @@ def test_two_races_at_once_and_one_simulation_dies(two):
     assert driven(Race(two, "c")).undisturbed()
 
 
+def test_who_does_not_name_a_race_gets_the_one_that_waits(two):
+    """And not just the first empty place: which one an order gets depends on which simulation is up first, and nothing ever came from the other."""
+    async def begun(ws):
+        await ws.send('{"type":"start"}')
+        while (m := json.loads(await asyncio.wait_for(ws.recv(), 5)))["type"] != "state":
+            pass
+        return m
+
+    async def ordered(window):
+        code, a = await asyncio.to_thread(order_from, two, window, mode="practice")
+        assert code == 200 and (await asyncio.to_thread(loaded, two, a["attempt"]))["status"] == "ready", a
+        return a["attempt"]
+
+    async def go():
+        async with live(two, await ordered("a")) as first:  # it has the first place
+            await begun(first)
+            waits = await ordered("b")
+        async with live(two) as ws:  # by now the first place is empty
+            assert (await begun(ws))["attempt"] == waits
+
+    asyncio.run(go())
+
+
 def test_who_has_lost_a_simulation_can_order_again_at_once(two):
     """While the other place is taken, too: their own is coming back, and that is worth waiting for."""
     before, again = up(two), []
