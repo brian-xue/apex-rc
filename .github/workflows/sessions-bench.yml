@@ -1,0 +1,48 @@
+# Only on this branch, and removed again: which priority of the simulations helps against short other work? All of them in turn, in the same race.
+name: Sessions benchmark
+
+on:
+  push:
+    branches: [claude/project-thread-e7my6f]
+    paths: [.github/workflows/sessions-bench.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  pilot:
+    name: Priorities in turn, ${{ matrix.round }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Measure
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          core=$(sed 's/-/,/' /sys/devices/system/cpu/cpu0/topology/thread_siblings_list) # the two threads of one core
+          { uname -r; echo "core $core of $(nproc)"; lscpu | grep 'Model name'; docker --version; runc --version | head -1; } | tee "$RUNNER_TEMP/out/computer.txt"
+          docker build --quiet -t apex-measure -f deploy/Dockerfile --build-arg "RACING_VERSION=$(git rev-parse HEAD:vendor/racing)" .
+          docker run -d --name apex-measure --init --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --ulimit nice=25 --no-healthcheck --network none --add-host game:127.0.0.1 \
+            -v "$PWD/tools:/app/tools:ro" -v d:/data -v c:/cache apex-measure sleep infinity
+          docker run -d --name apex-measure-proxy --network container:apex-measure --read-only --tmpfs /data --tmpfs /config --cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges:true \
+            -e APEX_HOST=localhost -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11.9-alpine
+          for s in system.slice user.slice init.scope; do sudo systemctl set-property --runtime "$s" "AllowedCPUs=$core"; done # everything on one core, as on the server
+          cat /sys/fs/cgroup/system.slice/cpuset.cpus.effective
+          sudo python3 prototypes/pilot/switch.py apex-measure "$RUNNER_TEMP/out" 8 0 -5 -10 0/1 -5/1 > switch.log 2>&1 &
+          (sleep 150; bash prototypes/pilot/bursts.sh) > /dev/null 2>&1 &
+          timeout 1700 docker exec apex-measure python -m tools.measure_sessions --port 8017 --proxy 443 --home /data --out /data/pilot.json --keep /data/keep --minutes 15 || echo "it ended with $?"
+          docker cp -q apex-measure:/data/pilot.json "$RUNNER_TEMP/out/"; docker cp -q apex-measure:/data/keep "$RUNNER_TEMP/out/"
+          cat switch.log; docker rm -f apex-measure-proxy apex-measure; sudo chown -R "$USER" "$RUNNER_TEMP/out"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pilot-${{ matrix.round }}
+          path: ${{ runner.temp }}/out
+          retention-days: 14
