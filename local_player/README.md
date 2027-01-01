@@ -22,12 +22,13 @@ The development command stays `uv run car-game play` after setup. Its data stays
 
 ## Reproduce the Cython player
 
-Build on arm64 macOS with Git, Xcode Command Line Tools, uv, Node and npm. Check out the exact game commit in the candidate inventory before building. The first build needs access to the public research repository, locked packages, standalone Python and Gym-Khana map archives.
+Build on arm64 macOS with Git, Xcode Command Line Tools, **uv 0.13.7**, Node and npm. The reference used Homebrew uv 0.13.7, Node 25.9.0, npm 11.12.1, Apple Clang 21 and the macOS 27.2 SDK. Later uv releases can resolve a different standalone Python even with the same Python version. For an unexpected interpreter digest, use uv 0.13.7 and a fresh absolute `UV_PYTHON_INSTALL_DIR`. Keep the digest guard enabled. Check out the exact game commit in the candidate inventory before building. The first build needs access to the public research repository, locked packages, standalone Python and Gym-Khana map archives.
 
 ```sh
 git clone --branch feat/local-player-rc3 https://github.com/brian-xue/apex-rc.git
 cd apex-rc
-# For a specific candidate, check out the game SHA in DEPENDENCIES.json here.
+# Exact original v0.1.0-rc.3 evaluation candidate
+git switch --detach f2ac6297e05c675defb515538682c78853efc720
 ./local_player/build.sh
 (cd local_player/dist/cython && shasum -a 256 -c SHA256SUMS)
 ```
