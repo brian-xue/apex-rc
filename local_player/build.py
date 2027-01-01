@@ -100,7 +100,8 @@ def interpreter(root, engine):
             shipped.add(str(rel))
         # uv records the hash of each generated console script, including its
         # absolute build-environment shebang. Only describe files we ship.
-        (record,) = [root / SITE / rel for rel in shipped if Path(rel).match("*.dist-info/RECORD")]
+        # A wheel can also ship nested metadata for its own vendored packages.
+        (record,) = [root / SITE / rel for rel in shipped if rel.count("/") == 1 and rel.endswith(".dist-info/RECORD")]
         with record.open(newline="") as source_record:
             rows = [row for row in csv.reader(source_record) if row[0] in shipped]
         check({row[0] for row in rows} == shipped, f"Incomplete RECORD for {package}")

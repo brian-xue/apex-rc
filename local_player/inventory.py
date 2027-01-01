@@ -30,14 +30,21 @@ def inventory(out):
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     if (out / "SHA256SUMS").read_text() != f"{digest}  {archive.name}\n":
         raise ValueError("ZIP digest mismatch")
-    python = {}
-    for path in sorted(root.glob("lib/python3.11/site-packages/*.dist-info/METADATA")):
+    python, vendored = {}, {}
+    site = root / "lib/python3.11/site-packages"
+    for path in sorted(site.rglob("*.dist-info/METADATA")):
         headers = BytesParser().parsebytes(path.read_bytes(), headersonly=True)
         key = re.sub(r"[-_.]+", "-", headers["Name"].lower())
         label = LABELS.get(key) or headers["License-Expression"] or headers["License"]
+        if not label and "License :: OSI Approved :: MIT License" in headers.get_all("Classifier", []):
+            label = "MIT"
         if not label or "\n" in label:
             raise ValueError(f"Review the license metadata for {key}")
-        python[key] = dict(version=headers["Version"], license=label, metadata=files[str(path.relative_to(root))])
+        table = python
+        if path.parent.parent != site:
+            table = vendored
+            key = str(path.parent.parent.relative_to(site) / key)
+        table[key] = dict(version=headers["Version"], license=label, metadata=files[str(path.relative_to(root))])
     if {k: v["version"] for k, v in python.items()} != read(root, "packages.json"):
         raise ValueError("Wheel inventory mismatch")
     web = {k.removeprefix("node_modules/"): v for k, v in read(root, "web-packages.json").items()}
@@ -47,6 +54,7 @@ def inventory(out):
         bytes=archive.stat().st_size,
         build=build,
         python=python,
+        vendored=vendored,
         frontend=web,
         native={
             name: dict(
@@ -94,7 +102,11 @@ def inventory(out):
         "Retain the Barlow font license. Build tools and test dependencies are excluded.",
         "",
     ]
-    for name, items in [("Python wheels", python), ("Frontend production dependency tree", web)]:
+    for name, items in [
+        ("Python wheels", python),
+        ("Nested wheel metadata", vendored),
+        ("Frontend production dependency tree", web),
+    ]:
         lines += ["## " + name, "", "| Package | Version | Declared or reviewed license |", "| --- | --- | --- |"]
         for package, row in sorted(items.items()):
             lines.append(f"| {package} | {row['version']} | {row.get('license') or 'Review required'} |")
