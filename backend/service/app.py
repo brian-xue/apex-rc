@@ -206,8 +206,10 @@ def create(sessions: int = SESSIONS) -> FastAPI:
                     p.ask(kind)
                 elif kind == "leave":
                     p.ask(kind, mine)
-                elif kind in ("restart", "suspend"):
-                    p.ask(kind, str(m.get("key" if kind == "restart" else "reason", ""))[:40])
+                elif kind == "restart":
+                    p.ask(kind, str(m.get("key", ""))[:40], mine)
+                elif kind == "suspend":
+                    p.ask(kind, str(m.get("reason", ""))[:40])
         except (WebSocketDisconnect, json.JSONDecodeError, RuntimeError):
             pass
         finally:

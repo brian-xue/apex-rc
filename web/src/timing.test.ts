@@ -81,6 +81,7 @@ async function sent(presses: [number, string, number][], fps: number, until: num
   clock = 0;
   const input = new Input({ ...DEFAULT_INPUT }), screen = new Proxy({}, { get: (_, k) => (k === "draw" ? draw : nothing) }), game = new Game(screen as Renderer, nothing as Hud, input, structuredClone(DEFAULTS), nothing as Listener);
   await game.open({ mode: "practice" } as Parameters<Game["open"]>[0], () => {}, () => true);
+  input.onAction = a => { if (a === "retry") game.retry(); };
   run([...presses.map(([t, code, down]): At => [t, () => key(code, down)]), ...hears.map(([t, m]): At => [t, () => socket.onmessage({ data: JSON.stringify(m) })]), ...every(1000 / fps, first, until, () => picture(clock)), ...timers.flatMap(([ms, f]) => every(ms, 3, until, f))]);
   game.close();
   return out;
@@ -103,7 +104,7 @@ test("the car never steps back on screen: not after a pause, and not when the st
   for (const fps of FPS) for (const pause of [0, 30, 350, 1000]) for (let phase = 0; phase < 1; phase += 0.1) {
     const told = Array.from({ length: 500 }, (_, k): [number, object] => [20 + k * 10 + (k > 100 ? pause : 0), state("a", k)]), end = 5020 + pause, x: number[] = [];
     const retry = [[end, { type: "restarted", key: "r1", attempt: "a.1" }], ...Array.from({ length: 50 }, (_, k) => [end + 10 + k * 10, state("a.1", k - 150)])] as [number, object][];
-    await sent([], fps, end + 510, (phase * 1000) / fps, [...told, ...retry], (s) => { if (s.car) x.push(s.car.x); });
+    await sent([[end - 2, "KeyR", 1], [end - 1, "KeyR", 0]], fps, end + 510, (phase * 1000) / fps, [...told, ...retry], (s) => { if (s.car) x.push(s.car.x); });
     const anew = x.findIndex((v) => v < 0), back = x.findIndex((v, i) => i > 0 && i !== anew && v < x[i - 1]);
     assert.ok(back < 0, `${fps} fps, pause of ${pause} ms: ${x[back - 1]} to ${x[back]}`);
     assert.ok(x[anew - 1] > 495 && x[anew] < -145 && x[x.length - 1] > -106, "a new attempt starts over"); // and it does not wait for the old one

@@ -73,7 +73,7 @@ export class Live {
     if (this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ v: 1, type, ...more }));
   }
   close() {
-    this.ws.onclose = this.ws.onmessage = null;
+    this.ws.onopen = this.ws.onclose = this.ws.onmessage = null;
     this.tell("leave");
     this.ws.close();
   }

@@ -121,9 +121,12 @@ class Place:
         elif kind == "result":
             self.game.keep_lap(self.save(m[1], m[2], m[3]))
         elif kind == "restarted":
-            self.status = dict(self.status, attempt=m[1])
+            _, receipt, key, base, current = m
+            if base != self.order.get("attempt"):
+                return  # the next race may already be preparing
+            self.status = dict(self.status, attempt=current)
             if self.player:
-                self.player.event(dict(v=1, type="restarted", attempt=m[1], key=m[2]))
+                self.player.event(dict(v=1, type="restarted", attempt=receipt, key=key))
         elif kind == "ready":
             self.up = True
             self.game.opened(m[1])

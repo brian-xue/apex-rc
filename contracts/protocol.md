@@ -44,7 +44,9 @@ To the service:
 
 `steer` is -1 (right) to 1 (left), the pedals are 0 to 1, `gear` is `F` or `R`. `keys` names what comes from keys, not from an axis: `s` steering, `t` throttle, `b` brake. Only that follows the `keyboard` settings; without `keys`, nothing does. The newest input counts; a key pressed and released between two ticks still counts for one tick. Only changes count as pressed: send each one at once, and repeat what is held at least every 100 ms. A repeat never makes a press longer. Inputs of an old attempt or with an old `seq` are ignored. After 150 ms without input the run is suspended, on a deployed game after 400 ms (`car-game serve --patience`).
 
-`{"type": "start"}`, `{"type": "restart", "key": "r1"}`, `{"type": "suspend", "reason": "focus"}`, `{"type": "resume"}`, `{"type": "leave"}`. The same `key` twice is one restart.
+`{"type": "start"}`, `{"type": "restart", "key": "r1"}`, `{"type": "suspend", "reason": "focus"}`, `{"type": "resume"}`, `{"type": "leave"}`.
+
+Give every press its own key (up to 40 characters). Within one prepared race the same key always receives the same `restarted` reply, even if other presses intervened. A receipt names the attempt created by that key. It may already be over. Attempts are numbered `<original id>.1`, `<original id>.2` and so on. A client retires the matching request, applies only newer attempts for the same race, and cancels outstanding retries on leave.
 
 From the service:
 

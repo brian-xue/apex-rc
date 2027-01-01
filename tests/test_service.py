@@ -317,20 +317,28 @@ def test_retry_key_counts_once(base):
         a = http(base, "/v1/attempts", dict(track="Austin", mode="practice"))["attempt"]
         while http(base, f"/v1/attempts/{a}")["status"] == "preparing":
             await asyncio.sleep(0.05)
-        ids = []
+        keys = ("k1", "k1", "k2", "k3", "k1", "k4", "k2")
+        expected = [f"{a}.{n}" for n in (1, 1, 2, 3, 1, 4, 2)]
         async with websockets.connect(base.replace("http", "ws") + "/v1/live", origin=base) as ws:
-            for key in ("k1", "k1", "k2"):
+            for key in keys:
                 await ws.send(json.dumps(dict(type="restart", key=key)))
             async with asyncio.timeout(10):
-                async for text in ws:
-                    m = json.loads(text)
-                    if m["type"] == "restarted":
-                        ids.append(m["attempt"])
-                        if len(ids) == 3:
-                            return ids
+                for key, attempt in zip(keys, expected, strict=True):
+                    while (m := json.loads(await ws.recv()))["type"] != "restarted":
+                        pass
+                    assert (m["key"], m["attempt"]) == (key, attempt)
+                # The old receipt is replayed. It cannot undo the fourth attempt.
+                assert http(base, f"/v1/attempts/{a}.4")["attempt"] == f"{a}.4"
+                while (state := json.loads(await ws.recv()))["type"] != "state" or state["attempt"] != f"{a}.4":
+                    pass
+                await ws.send(json.dumps(dict(type="restart", key="last")))
+                while (m := json.loads(await ws.recv()))["type"] != "restarted":
+                    pass
+                assert m["attempt"] == f"{a}.5"
+        return a
 
-    a, b, c = asyncio.run(go())
-    assert a == b != c
+    first = asyncio.run(go())
+    assert asyncio.run(go()) != first  # the same keys are new again in a different race
 
 
 # ---------------------------------------------------------------- a second window
