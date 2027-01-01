@@ -17,8 +17,9 @@ def measure(app, archive):
         name = record.parent.name.split("-")[0].replace("_", "-")
         with record.open() as f:
             for path, *_ in csv.reader(f):
-                if ".." not in Path(path).parts:
-                    owners.setdefault(site / path, name)
+                assert not Path(path).is_absolute() and ".." not in Path(path).parts, path
+                assert (site / path).is_file(), path
+                owners.setdefault(site / path, name)
 
     def component(file):
         if file.is_relative_to(site):

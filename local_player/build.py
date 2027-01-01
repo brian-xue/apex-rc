@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import importlib.metadata as md
 import json
@@ -84,6 +85,7 @@ def interpreter(root, engine):
     for package, version in packages.items():
         dist = md.distribution(package)
         check(dist.version == version, f"Expected {package}=={version}")
+        shipped = set()
         for rel in dist.files:
             # Wheel entry points outside site-packages, site hooks and local caches have no player role.
             if ".." in rel.parts or "__pycache__" in rel.parts or rel.suffix in {".pyc", ".pth", ".nbi", ".nbc"}:
@@ -95,6 +97,15 @@ def interpreter(root, engine):
             source = dist.locate_file(rel)
             check(source.is_file() and not rel.is_absolute(), f"Missing wheel member {rel}")
             copy(source, root / SITE / rel)
+            shipped.add(str(rel))
+        # uv records the hash of each generated console script, including its
+        # absolute build-environment shebang. Only describe files we ship.
+        (record,) = [root / SITE / rel for rel in shipped if Path(rel).match("*.dist-info/RECORD")]
+        with record.open(newline="") as source_record:
+            rows = [row for row in csv.reader(source_record) if row[0] in shipped]
+        check({row[0] for row in rows} == shipped, f"Incomplete RECORD for {package}")
+        with record.open("w", newline="") as player_record:
+            csv.writer(player_record, lineterminator="\n").writerows(sorted(rows))
     write(root / "packages.json", packages)
 
 
