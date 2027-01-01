@@ -41,7 +41,8 @@ class Race:
         from .vehicle import DT
 
         self.send, self.mode, self.handling = send, order["mode"], order["handling"]
-        self.base, self.id, self.n, self.last_key = order["attempt"], order["attempt"], 0, None
+        self.base = self.id = order["attempt"]
+        self.restarts: dict[str, str] = {}
         e = self.event = Event(order["track"], order["direction"], order["grip"])
         send(("status", self.id, "Loading the course"))
         if prepared:
@@ -110,12 +111,12 @@ class Race:
         self.late.clear()
 
     def restart(self, key: str) -> str:
-        """The same key twice is one restart: the client may send it again when it hears nothing."""
-        if key != self.last_key:
-            self.put_away()
-            self.n, self.last_key = self.n + 1, key
-            self.id = f"{self.base}.{self.n}"
-            self.start(RETRY_COUNTDOWN_S)
+        """A retransmission gets its original receipt, even across intervening restarts."""
+        if key in self.restarts:
+            return self.restarts[key]
+        self.put_away()
+        self.id = self.restarts[key] = f"{self.base}.{len(self.restarts) + 1}"
+        self.start(RETRY_COUNTDOWN_S)
         return self.id
 
     def input(self, m: dict):
@@ -301,8 +302,9 @@ def main(pipe):
                         pass  # a malformed input is no input
                 elif kind == "start" and race.phase == "ready":
                     race.start(COUNTDOWN_S)
-                elif kind == "restart":
-                    pipe.send(("restarted", race.restart(m[1]), m[1]))
+                elif kind == "restart" and m[2] == race.base:
+                    receipt = race.restart(m[1])
+                    pipe.send(("restarted", receipt, m[1], race.base, race.id))
                 elif kind == "suspend":
                     race.suspend(m[1])
                 elif kind == "resume":

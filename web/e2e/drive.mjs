@@ -5,9 +5,10 @@
 //   node e2e/drive.mjs endurance  practice for 30 minutes: memory of all processes, clock, frames
 // A deployed game: node e2e/drive.mjs latency 150 https://game.example.com, with SESSION as in session.mjs (not endurance)
 // With driving assistance: ASSIST="Driving Coach" node e2e/drive.mjs lap
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chromium } from "playwright-core";
-import { pageOf } from "./session.mjs";
+import { pageOf, waitForStart } from "./session.mjs";
 
 const [what = "lap", amount = "", url = "http://127.0.0.1:8017"] = process.argv.slice(2);
 const browser = await chromium.launch({ channel: "chrome", headless: !process.env.HEADED, args: ["--enable-gpu", "--use-angle=metal", "--js-flags=--expose-gc"] });
@@ -54,22 +55,48 @@ try {
     }
     console.log(JSON.stringify((await page.evaluate(() => carGame.perf.report())).latency));
   } else if (what === "retries") {
+    const requests = [], receipts = [];
+    page.on("websocket", socket => {
+      for (const kind of ["framesent", "framereceived"]) {
+        socket.on(kind, ({ payload }) => {
+          if (typeof payload !== "string" || !payload.includes("restart")) return;
+          const m = JSON.parse(payload);
+          if (m.type === "restart") requests.push(m.key);
+          if (m.type === "restarted") receipts.push([m.key, m.attempt]);
+        });
+      }
+    });
     await page.getByRole("button", { name: "Start race" }).click();
-    await driving();
-    const all = [];
-    let ghosts = new Set();
+    await waitForStart(page, 60000);
+    const base = await page.evaluate(() => carGame.game.prepared.attempt);
+    const all = [], ghosts = new Set(), attempts = [];
     for (let i = 0; i < (+amount || 100); i++) {
       const r = await page.evaluate(async () => {
-        const g = carGame.game, before = g.newest.attempt, t = performance.now();
+        const g = carGame.game, before = g.newest?.attempt, t = performance.now();
+        if (!before) throw new Error("missing snapshot before retry");
         dispatchEvent(new KeyboardEvent("keydown", { code: "KeyR" }));
-        while (!(g.newest && g.newest.attempt !== before && g.newest.phase === "countdown")) await new Promise((f) => setTimeout(f, 1));
-        return [performance.now() - t, g.prepared.ghost, g.newest.ack];
+        while (!(g.newest && g.newest.attempt !== before && g.newest.phase === "countdown")) {
+          if (performance.now() - t > 5000) throw new Error("retry never reached countdown");
+          await new Promise((f) => setTimeout(f, 1));
+        }
+        return [performance.now() - t, g.prepared.ghost, g.newest.attempt];
       });
       all.push(r[0]);
       ghosts.add(r[1]);
+      attempts.push(r[2]);
       await wait(i % 4 ? 60 : 1700); // sometimes while driving, sometimes in the countdown
     }
     console.log(JSON.stringify(stats(all)), "ghosts used:", ghosts.size);
+    await wait(1000);
+    const final = await page.evaluate(() => carGame.game.newest?.attempt);
+    const expected = all.map((_, i) => [`r${i + 1}`, `${base}.${i + 1}`]);
+    console.log("RETRY_AUDIT", JSON.stringify({ requests, receipts, attempts, final }));
+    assert.deepEqual(requests, expected.map(([k]) => k));
+    assert.deepEqual(receipts, expected);
+    assert.deepEqual(attempts, expected.map(([, id]) => id));
+    assert.equal(final, attempts.at(-1));
+    assert.equal(ghosts.size, 1);
+    assert.deepEqual(problems, []);
   } else if (what === "endurance") {
     const minutes = +amount || 30, run = (...a) => execFileSync(a[0], a.slice(1), { encoding: "utf8" }).trim();
     const service = run("lsof", "-ti", `tcp:${new URL(url).port}`, "-sTCP:LISTEN").split("\n")[0];

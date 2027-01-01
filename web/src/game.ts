@@ -4,6 +4,7 @@ import { helpLabel } from "./help.ts";
 import type { Input, Intent } from "./input.ts";
 import * as net from "./net.ts";
 import { Perf } from "./perf.ts";
+import { Restarts } from "./restarts.ts";
 import type { Renderer } from "./scene.ts";
 import type { Settings } from "./settings.ts";
 import { AHEAD, FrameClock, Timeline, Trace } from "./timeline.ts";
@@ -40,7 +41,8 @@ export class Game {
   private count = "";
   private raf = 0;
   private timer = 0;
-  private restarts = 0;
+  private restarts: Restarts | null = null;
+  private pendingPause: EventMessage | null = null;
   running = false;
   hidden = false; // somebody else draws
   get newest() { return this.timeline.newest; }
@@ -51,6 +53,7 @@ export class Game {
   }
 
   async open(order: Order, say: (t: string) => void, alive: () => boolean) {
+    if (this.live) this.close();
     const p = await net.prepare(order, say, alive);
     say("Laying out the track");
     const own = p.mode === "personal";
@@ -65,7 +68,12 @@ export class Game {
     this.attempt = p.attempt;
     this.input.clear(); // keys that were used in the menu do not drive
     this.fresh();
-    this.live = new net.Live(p.attempt, (m) => this.hear(m), (why) => { if (this.running) { this.close(); this.on.onFailure(why); } }, () => this.live?.tell("start"));
+    const live = new net.Live(p.attempt,
+      (m) => { if (this.live === live) this.hear(m); },
+      (why) => { if (this.live === live) { this.close(); this.on.onFailure(why); } },
+      () => live.tell("start"));
+    this.live = live;
+    this.restarts = new Restarts(p.attempt, key => live.tell("restart", { key }));
     this.running = true;
     this.input.start();
     this.input.onEdge = () => this.send(true);
@@ -78,19 +86,16 @@ export class Game {
   close() {
     cancelAnimationFrame(this.raf);
     clearInterval(this.timer);
+    this.restarts?.close();
+    this.restarts = null;
+    this.pendingPause = null;
     this.live?.close();
     this.live = null;
     this.timeline.reset();
     this.running = this.input.enabled = false;
     this.hud.clear();
   }
-  retry() {
-    if (!this.live) return;
-    const key = `r${++this.restarts}`;
-    this.live.tell("restart", { key });
-    window.setTimeout(() => { if (this.live && this.restartKey !== key) this.live.tell("restart", { key }); }, 400); // the same key again is the same restart
-  }
-  private restartKey = "";
+  retry() { this.restarts?.press(); }
   suspend(why: string) { this.live?.tell("suspend", { reason: why }); }
   resume() { this.standing = false; this.input.enabled = true; this.live?.tell("resume"); this.on.onRunning(); }
 
@@ -111,14 +116,23 @@ export class Game {
     if (m.type === "state") {
       if (m.attempt === this.attempt) this.timeline.add(m, performance.now());
     } else if (m.type === "restarted") {
-      this.restartKey = m.key;
+      if (!this.restarts?.acknowledge(m.key, m.attempt)) return;
       this.attempt = m.attempt;
       this.fresh();
       this.on.onRunning();
+      const pause = this.pendingPause;
+      if (pause && !this.restarts.awaiting(pause.attempt)) {
+        this.pendingPause = null;
+        if (pause.attempt === this.attempt) this.event(pause);
+      }
     } else if (m.type === "saved") {
       if (this.ending && m.attempt === this.attempt) { this.ending.saved = m; this.on.onSaved(this.ending); }
       if (m.record && this.prepared && m.attempt.split(".")[0] === this.prepared.attempt) this.prepared.best = m.record; // also when the next attempt has begun
-    } else if (m.type === "event" && (m.attempt === this.attempt || m.event === "died")) this.event(m);
+    } else if (m.type === "event") {
+      if (m.attempt === this.attempt || m.event === "died") this.event(m);
+      // A held countdown sends no more states. Show its pause after the lost receipt is replayed.
+      else if ((m.event === "held" || m.event === "suspended") && this.restarts?.awaiting(m.attempt)) this.pendingPause = m;
+    }
   }
   private event(e: EventMessage) {
     const best = this.prepared?.best;
@@ -193,7 +207,7 @@ export class Game {
     if (newest && car) this.perf.shown(newest.ack, car.delta, done);
   }
   private countdown(tick: number, wrongWay: boolean, driving: boolean) {
-    const s = tick < 0 ? String(Math.min(3, Math.ceil(-tick / (this.restarts ? 50 : 100)))) : tick < 70 && driving ? "GO" : "";
+    const s = tick < 0 ? String(Math.min(3, Math.ceil(-tick / (this.restarts?.restarted ? 50 : 100)))) : tick < 70 && driving ? "GO" : "";
     if (s !== this.count) { this.count = s; if (s) this.on.onEvent(s === "GO" ? "go" : "count"); }
     if (s && this.timeline.newest) this.hud.say(s, s === "GO" ? "go" : "count");
     else this.hud.say(wrongWay && driving ? "Wrong way" : "", "warn");
