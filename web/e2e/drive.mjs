@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chromium } from "playwright-core";
-import { pageOf } from "./session.mjs";
+import { pageOf, waitForStart } from "./session.mjs";
 
 const [what = "lap", amount = "", url = "http://127.0.0.1:8017"] = process.argv.slice(2);
 const browser = await chromium.launch({ channel: "chrome", headless: !process.env.HEADED, args: ["--enable-gpu", "--use-angle=metal", "--js-flags=--expose-gc"] });
@@ -67,7 +67,7 @@ try {
       }
     });
     await page.getByRole("button", { name: "Start race" }).click();
-    await driving();
+    await waitForStart(page, 60000);
     const base = await page.evaluate(() => carGame.game.prepared.attempt);
     const all = [], ghosts = new Set(), attempts = [];
     for (let i = 0; i < (+amount || 100); i++) {

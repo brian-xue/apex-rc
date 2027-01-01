@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright-core";
-import { pageOf } from "./session.mjs";
+import { pageOf, waitForStart } from "./session.mjs";
 
 const url = process.argv[2] ?? "http://127.0.0.1:8017";
 const b = await chromium.launch({ channel: "chrome", args: ["--enable-gpu", "--use-angle=metal", "--autoplay-policy=no-user-gesture-required"] });
@@ -115,7 +115,7 @@ try {
   await p.getByRole("button", { name: "Practice" }).click();
   await p.getByRole("button", { name: "Start practice" }).click();
   assert.deepEqual((await order).postDataJSON().keyboard, { preset: "beginner", steering: 0.4, release: 1.2, throttle: 0.6, brake: "immediate", progressive: true });
-  await p.waitForFunction(() => carGame.game.newest?.phase === "driving", null, { timeout: 30000 });
+  await waitForStart(p, 30000);
   await p.keyboard.down("s");
   await p.waitForFunction(() => carGame.game.newest.v_mps === 0, null, { timeout: 5000 });
   const wheel = async (ms) => { // the most the front wheels turn for a tap
@@ -151,7 +151,7 @@ try {
   await p.getByRole("button", { name: "Done" }).click();
   await p.locator('[data-k="help"] label', { hasText: "Driving Coach" }).click();
   await p.getByRole("button", { name: "Start practice" }).click();
-  await p.waitForFunction(() => carGame.game.newest?.phase === "driving", null, { timeout: 60000 });
+  await waitForStart(p, 60000);
   const hints = (want) => p.waitForFunction((want) => [...document.querySelectorAll(".assist .hand kbd")].map((k) => k.textContent).join(",") === want, want, { timeout: 5000 });
   await p.keyboard.down("s");
   await hints("A,D,S,W");
