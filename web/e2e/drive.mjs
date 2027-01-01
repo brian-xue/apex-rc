@@ -23,7 +23,7 @@ page.on("console", (m) => { if (m.type() === "error") problems.push(m.text()); }
 page.on("pageerror", (e) => problems.push(String(e)));
 const wait = (ms) => page.waitForTimeout(ms);
 const driving = () => page.waitForFunction(() => carGame.game.newest?.phase === "driving", null, { timeout: 60000 });
-const stats = (a) => { a.sort((x, y) => x - y); const q = (p) => +a[Math.min(a.length - 1, Math.floor(p * a.length))].toFixed(1); return { n: a.length, p50: q(0.5), p95: q(0.95), p99: q(0.99), max: q(1) }; };
+const stats = (a) => { a.sort((x, y) => x - y); const q = (p) => a[Math.min(a.length - 1, Math.floor(p * a.length))]; return { n: a.length, p50: q(0.5), p95: q(0.95), p99: q(0.99), max: q(1) }; };
 try {
   await page.goto(url);
   await page.getByRole("button", { name: "Start race" }).waitFor({ timeout: 30000 });
@@ -58,7 +58,7 @@ try {
       await page.waitForFunction(() => Math.abs(carGame.game.newest.delta) < 0.002);
       await wait(60 + (i * 11) % 23);
     }
-    console.log(JSON.stringify((await page.evaluate(() => carGame.perf.report())).latency));
+    console.log(JSON.stringify(stats(await page.evaluate(() => carGame.perf.latency))));
   } else if (what === "retries") {
     const requests = [], receipts = [];
     page.on("websocket", socket => {
@@ -105,7 +105,15 @@ try {
   } else if (what === "endurance") {
     const minutes = +amount || 30, run = (...a) => execFileSync(a[0], a.slice(1), { encoding: "utf8" }).trim();
     const service = run("lsof", "-ti", `tcp:${new URL(url).port}`, "-sTCP:LISTEN").split("\n")[0];
-    const children = run("pgrep", "-P", service).split("\n"), rss = () => run("ps", "-o", "rss=", "-p", [service, ...children].join(",")).split("\n").reduce((s, v) => s + +v / 1024, 0);
+    const pids = [service, ...run("pgrep", "-P", service).split("\n")];
+    assert.equal(pids.length, 5);
+    function memory() {
+      const rows = run("ps", "-o", "pid=,rss=", "-p", pids.join(",")).split("\n");
+      const rssKiB = Object.fromEntries(rows.map(line => line.trim().split(/\s+/).map(Number)));
+      assert.deepEqual(Object.keys(rssKiB).sort(), [...pids].sort());
+      const rss = Object.values(rssKiB).reduce((a, b) => a + b, 0) / 1024;
+      return { epoch: Date.now() / 1000, rss, rssKiB };
+    }
     await page.getByRole("button", { name: "Practice" }).click();
     await page.evaluate(() => {
       carGame.autopilot({ v: 7, lateral: 3.5 });
@@ -130,7 +138,9 @@ try {
     for (let m = 1; m <= minutes; m++) {
       await wait(60000);
       const z = await page.evaluate(() => { gc(); const w = watch, c = w.clock.slice(-60), r = carGame.perf.report(); carGame.perf.reset(); return { heap: performance.memory.usedJSHeapSize / 2 ** 20, runs: w.runs, ends: w.ends, stops: w.stops, lap: carGame.game.newest?.lap, span: c.length * 10, drift: c.length > 1 ? Math.max(...c) - Math.min(...c) : 0, late: r.late, frames: r.frames.n, max: r.frames.max }; });
-      z.rss = rss();
+      Object.assign(z, memory());
+      // Preserve unrounded acceptance values and the exact service/worker population.
+      if (process.env.APEX_PROBE) console.log("APEX_MINUTE", JSON.stringify({ minute: m, ...z }));
       log.push(z);
       worst = Math.max(worst, z.drift);
       console.log(`${String(m).padStart(2)} min  python ${z.rss.toFixed(0)} MB  page ${z.heap.toFixed(1)} MB  run ${z.runs} lap ${z.lap}  crashes ${z.ends} stops ${z.stops}  clock ${z.drift.toFixed(1)} ms in ${z.span} s  frames ${z.frames}, ${z.late} over 20 ms, longest ${z.max} ms`);

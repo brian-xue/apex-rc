@@ -8,7 +8,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from drive import measurements, take_sample
+from drive import checked_run, measurements, take_sample
 from launch import children, restricted, wait_for
 
 
@@ -28,7 +28,6 @@ def wait_for_host(out):
 
 def run(args):
     out = args.output.resolve() / "player"
-    out.mkdir()
     wait_for_host(out)
     root = args.app.resolve()
     env = dict(
@@ -47,7 +46,8 @@ def run(args):
             url = ready.split("Ready: ")[1].split()[0]
             pid = children(game.pid)[0]
             workers = children(pid)
-            assert len(workers) == 4
+            if len(workers) != 4:
+                raise RuntimeError("Expected four service children")
             pids = [game.pid, pid, *workers]
             measurements(["endurance=30", "latency=500", "retries=100"], game, pids, out, url)
         finally:
@@ -55,7 +55,8 @@ def run(args):
                 game.terminate()
             game.wait(timeout=30)
             time.sleep(1)
-            assert not take_sample(pids)["processes"], "orphaned server"
+            if take_sample(pids)["processes"]:
+                raise RuntimeError("Orphaned server")
 
 
 if __name__ == "__main__":
@@ -64,4 +65,4 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     args.output.mkdir()
-    run(args)
+    checked_run(args.output / "player", run, args)

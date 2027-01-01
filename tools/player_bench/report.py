@@ -28,18 +28,78 @@ def probes(file):
     ]
 
 
+def successful(file):
+    lines = file.read_text().splitlines()
+    if [line for line in lines if line.startswith("problems:")] != ["problems: none"]:
+        raise ValueError(f"Missing or ambiguous completion in {file.name}")
+    return lines
+
+
 def metrics(file):
-    if not file.exists() or "problems: none" not in file.read_text():
-        return None
-    (row,) = [
-        json.JSONDecoder().raw_decode(line)[0] for line in file.read_text().splitlines() if line.startswith('{"n":')
-    ]
+    (line,) = [s for s in successful(file) if s.startswith('{"n":')]
+    if file.name == "retries.txt":
+        if not line.endswith(" ghosts used: 1"):
+            raise ValueError("Expected one ghost across retries")
+        line = line.removesuffix(" ghosts used: 1")
+    row = json.loads(line)
+    times = [row[k] for k in ("p50", "p95", "p99", "max")]
+    if not all(type(x) in (int, float) and math.isfinite(x) and x >= 0 for x in times) or times != sorted(times):
+        raise ValueError(f"Invalid timing summary in {file.name}")
     return row
 
 
+def endurance(file):
+    lines = successful(file)
+    minutes = [line for line in lines if " min  python" in line]
+    if [int(line.split()[0]) for line in minutes] != list(range(1, 31)):
+        raise ValueError("Expected minutes 1 through 30 exactly once in order")
+    (total,) = [s for s in lines if s.startswith("after 5 minutes to the end:")]
+    match = re.fullmatch(
+        r"after 5 minutes to the end: python ([-\d.]+) %, page ([-\d.]+) %; "
+        r"largest clock change within 10 minutes ([\d.]+) ms; (\d+) of (\d+) frames over 20 ms",
+        total,
+    )
+    if not match:
+        raise ValueError("Malformed endurance totals")
+    rss, heap, clock = map(float, match.groups()[:3])
+    late, frames = map(int, match.groups()[3:])
+    counts = [re.search(r"clock ([\d.]+) ms in (\d+) s  frames (\d+), (\d+) over 20 ms", m) for m in minutes]
+    if not all(counts) or min(rss, heap) < -100:
+        raise ValueError("Missing minute measurements")
+    if (
+        max(float(m[1]) for m in counts) != clock
+        or max(int(m[2]) for m in counts) != 600
+        or any(int(m[3]) <= 0 or int(m[3]) < int(m[4]) for m in counts)
+        or sum(int(m[3]) for m in counts) != frames
+        or sum(int(m[4]) for m in counts) != late
+    ):
+        raise ValueError("Inconsistent frame or clock evidence")
+
+    # RC3 originally logged rounded summaries only. New runs keep full precision as well.
+    raw = [json.loads(s.removeprefix("APEX_MINUTE ")) for s in lines if s.startswith("APEX_MINUTE ")]
+    if raw:
+        if [r["minute"] for r in raw] != list(range(1, 31)):
+            raise ValueError("Incomplete raw minute evidence")
+        for r, m in zip(raw, counts, strict=True):
+            if (r["frames"], r["late"], r["span"]) != tuple(int(m[i]) for i in (3, 4, 2)):
+                raise ValueError("Minute counters disagree")
+            if not all(math.isfinite(r[k]) and r[k] > 0 for k in ("rss", "heap")):
+                raise ValueError("Invalid memory sample")
+            if not math.isfinite(r["drift"]) or r["drift"] < 0:
+                raise ValueError("Invalid clock sample")
+
+        def growth(field):
+            start = raw[4][field]
+            return 100 * (raw[-1][field] - start) / start
+
+        full = growth("rss"), growth("heap"), max(r["drift"] for r in raw)
+        if any(abs(a - b) > 0.050001 for a, b in zip(full, (rss, heap, clock), strict=True)):
+            raise ValueError("Summary disagrees with raw evidence")
+        rss, heap, clock = full
+    return minutes[-1], clock, late, frames, rss, heap, raw
+
+
 def retry_audit(file):
-    if not file.exists():
-        return False
     logs = [s for s in file.read_text().splitlines() if s.startswith("RETRY_AUDIT ")]
     if len(logs) != 1:
         return False
@@ -48,7 +108,8 @@ def retry_audit(file):
     keys = [f"r{i}" for i in range(1, 101)]
     attempts = [f"{base}.{i}" for i in range(1, 101)]
     return (
-        row["requests"] == keys
+        bool(base)
+        and row["requests"] == keys
         and row["attempts"] == attempts
         and row["receipts"] == [list(pair) for pair in zip(keys, attempts, strict=True)]
         and row["final"] == attempts[-1]
@@ -81,25 +142,51 @@ def segments(windows, stops):
 
 
 def summarize(folder):
-    lines = (folder / "endurance.txt").read_text()
-    clock, late, frames = re.search(
-        r"largest clock change within 10 minutes ([\d.]+) ms; (\d+) of (\d+) frames", lines
-    ).groups()
-    growth = re.search(r"to the end: python ([-\d.]+) %, page ([-\d.]+) %", lines).groups()
-    minutes = [line for line in lines.splitlines() if " min  python" in line]
-    assert len(minutes) == 30 and "problems: none" in lines
+    # Absence is allowed for historical runs, which predate the harness marker.
+    status = folder / "run-status"
+    if status.exists() and status.read_text().strip() != "complete":
+        raise ValueError("Harness did not complete successfully")
+    last, clock, late, frames, rss, heap, raw = endurance(folder / "endurance.txt")
     browser = probes(folder / "endurance.txt")
     windows = [r for r in browser if r["event"] == "window"]
+    if (
+        len(windows) < 180
+        or not any(w["low"] is not None for w in windows)
+        or any(b["epoch"] <= a["epoch"] for a, b in zip(windows, windows[1:]))
+    ):
+        raise ValueError("Incomplete or unordered ten-second probe windows")
     observed = (folder / "worker.jsonl").exists()
     worker = [r for r in rows(folder / "worker.jsonl") if r["epoch"] <= browser[-1]["epoch"]] if observed else []
     ticks = [r for r in worker if r["event"] == "tick"]
     host = rows(folder / "endurance.jsonl")
+    if (
+        len(host) < len(windows)
+        or host[0]["epoch"] > windows[0]["epoch"]
+        or host[-1]["epoch"] < windows[-1]["epoch"] - 2
+    ):
+        raise ValueError("Incomplete host timeline")
+    pids = [p["pid"] for p in host[0]["processes"]]
+    # Direct runs include a native launcher before the Python service and its four children.
+    if len(pids) not in (5, 6) or len(set(pids)) != len(pids):
+        raise ValueError("Incomplete process tree")
+    for sample in host:
+        if [p["pid"] for p in sample["processes"]] != pids:
+            raise ValueError("Process coverage changed")
+    for r in raw:
+        if (
+            set(r["rssKiB"]) != set(map(str, pids[-5:]))
+            or not all(v > 0 for v in r["rssKiB"].values())
+            or sum(r["rssKiB"].values()) / 1024 != r["rss"]
+        ):
+            raise ValueError("RSS population or sum disagrees with minute sample")
     utilization = []
     memory = []
     for previous, current in zip(host, host[1:]):
         elapsed = [end - start for start, end in zip(previous["host_ticks"], current["host_ticks"], strict=True)]
+        if current["epoch"] <= previous["epoch"] or min(elapsed) < 0 or not sum(elapsed):
+            raise ValueError("Invalid host sampling interval")
         utilization.append(100 * (1 - elapsed[2] / sum(elapsed)))
-        memory.append(sum(p["footprint"] for p in current["processes"]) / 1e6)
+        memory.append(sum(p["footprint"] for p in current["processes"][-5:]) / 1e6)
     pauses, stops = [], []
     if not observed:
         stops = [(p["epoch"] - 10, p["epoch"] + 10) for p in browser if p["event"] == "suspended"]
@@ -126,21 +213,22 @@ def summarize(folder):
         )
     keys, retries = metrics(folder / "latency.txt"), metrics(folder / "retries.txt")
     passed = dict(
-        inclusive_clock=float(clock) <= 50,
-        frames=int(late) / int(frames) <= 0.01,
-        keys=keys is not None and keys["n"] == 500 and keys["p95"] <= 80,
-        retries=retries is not None and retries["n"] == 100 and retries["p95"] <= 250,
+        inclusive_clock=clock <= 50,
+        frames=late / frames <= 0.01,
+        keys=keys["n"] == 500 and keys["p95"] <= 80,
+        retries=retries["n"] == 100 and retries["p95"] <= 250,
         exact_restarts=retry_audit(folder / "retries.txt"),
-        python_growth=float(growth[0]) <= 10,
-        page_growth=float(growth[1]) <= 10,
+        python_growth=rss <= 10,
+        page_growth=heap <= 10,
     )
     return dict(
         acceptance=passed,
-        inclusive_clock_ms=float(clock),
-        frames=int(frames),
-        over_20_ms=int(late),
-        growth_percent=dict(python=float(growth[0]), page=float(growth[1])),
-        last_minute=minutes[-1],
+        inclusive_clock_ms=clock,
+        frames=frames,
+        over_20_ms=late,
+        growth_percent=dict(python=rss, page=heap),
+        last_minute=last,
+        precision="raw" if raw else "legacy-rounded",
         intervals=len(windows),
         input_ms=keys,
         retry_ms=retries,
@@ -161,7 +249,24 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("folders", type=Path, nargs="+")
     args = parser.parse_args()
-    results = {folder.name: summarize(folder) for folder in args.folders}
-    print(json.dumps(results, indent=2))
-    if not all(all(r["acceptance"].values()) for r in results.values()):
+    results = {}
+    failed = False
+    for folder in args.folders:
+        # Keep the single-run API. Paths distinguish equal basenames, even across deeper nested suites.
+        name = folder.name if len(args.folders) == 1 else str(folder)
+        key = name
+        count = 1
+        while key in results:
+            count += 1
+            key = f"{name} #{count}"
+        try:
+            result = summarize(folder)
+            json.dumps(result, allow_nan=False)
+        except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, ArithmeticError) as error:
+            result = dict(acceptance={"evidence": False}, error=f"{type(error).__name__}: {error}")
+        results[key] = result
+        if not all(result["acceptance"].values()):
+            failed = True
+    print(json.dumps(results, indent=2, allow_nan=False))
+    if failed:
         raise SystemExit(1)

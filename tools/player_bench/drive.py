@@ -66,9 +66,17 @@ def measurements(tests, game, pids, out, url):
         raise RuntimeError(f"Browser failures {failures}")
 
 
+def checked_run(folder, run, args):
+    """Record interruptions and teardown failures even if all browser logs look complete."""
+    folder.mkdir(parents=True)
+    status = folder / "run-status"
+    status.write_text("incomplete\n")
+    run(args)
+    status.write_text("complete\n")
+
+
 def run(args):
     out = args.output.resolve()
-    out.mkdir(parents=True)
     root = args.root.resolve()
     local = (root / ".venv").is_dir()
     py = root / (".venv/bin/python" if local else "bin/python3.11")
@@ -117,4 +125,5 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("tests", nargs="+")
     parser.add_argument("--map-home", type=Path)
-    run(parser.parse_args())
+    args = parser.parse_args()
+    checked_run(args.output, run, args)
