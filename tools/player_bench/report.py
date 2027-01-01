@@ -6,6 +6,7 @@ import argparse
 import json
 import math
 import re
+from bisect import bisect_right
 from pathlib import Path
 
 
@@ -43,7 +44,11 @@ def metrics(file):
         line = line.removesuffix(" ghosts used: 1")
     row = json.loads(line)
     times = [row[k] for k in ("p50", "p95", "p99", "max")]
-    if not all(type(x) in (int, float) and math.isfinite(x) and x >= 0 for x in times) or times != sorted(times):
+    if (
+        not all(type(x) in (int, float) and math.isfinite(x) and x >= 0 for x in times)
+        or times != sorted(times)
+        or not row["p95"]
+    ):
         raise ValueError(f"Invalid timing summary in {file.name}")
     return row
 
@@ -75,11 +80,28 @@ def endurance(file):
     ):
         raise ValueError("Inconsistent frame or clock evidence")
 
+    # Legacy RSS was printed to 1 MiB and heap to 0.1 MiB. Only reject contradictions
+    # that cannot be explained by display rounding. Never infer a pass from these bounds.
+    readings = [re.search(r"python ([\d.]+) MB  page ([\d.]+) MB", m) for m in minutes]
+    if not all(readings):
+        raise ValueError("Missing minute memory readings")
+    for index, margin, reported in ((1, 0.5, rss), (2, 0.05, heap)):
+        start, end = float(readings[4][index]), float(readings[-1][index])
+        if min(start, end) <= margin:
+            raise ValueError("Invalid memory reading")
+        minimum = ((end - margin) / (start + margin) - 1) * 100
+        maximum = ((end + margin) / (start - margin) - 1) * 100
+        if not minimum - 0.050001 <= reported <= maximum + 0.050001:
+            raise ValueError("Growth inconsistent with rounded memory readings")
+
     # RC3 originally logged rounded summaries only. New runs keep full precision as well.
     raw = [json.loads(s.removeprefix("APEX_MINUTE ")) for s in lines if s.startswith("APEX_MINUTE ")]
-    if raw:
+    if raw or (file.parent / "run-status").exists():
         if [r["minute"] for r in raw] != list(range(1, 31)):
             raise ValueError("Incomplete raw minute evidence")
+        epochs = [r["epoch"] for r in raw]
+        if not all(math.isfinite(t) for t in epochs) or any(b <= a for a, b in zip(epochs, epochs[1:])):
+            raise ValueError("Invalid minute timestamps")
         for r, m in zip(raw, counts, strict=True):
             if (r["frames"], r["late"], r["span"]) != tuple(int(m[i]) for i in (3, 4, 2)):
                 raise ValueError("Minute counters disagree")
@@ -165,6 +187,9 @@ def summarize(folder):
         or host[-1]["epoch"] < windows[-1]["epoch"] - 2
     ):
         raise ValueError("Incomplete host timeline")
+    epochs = [r["epoch"] for r in host]
+    if any(bisect_right(epochs, a["epoch"]) == bisect_right(epochs, b["epoch"]) for a, b in zip(windows, windows[1:])):
+        raise ValueError("Missing host samples for a probe interval")
     pids = [p["pid"] for p in host[0]["processes"]]
     # Direct runs include a native launcher before the Python service and its four children.
     if len(pids) not in (5, 6) or len(set(pids)) != len(pids):

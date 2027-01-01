@@ -30,6 +30,7 @@ def evidence(root, name, growth=0, precise=False):
                 rss = 100 + (growth if m == 30 else 0)
                 row = dict(
                     minute=m,
+                    epoch=t,
                     rss=rss,
                     heap=10,
                     drift=1,
@@ -40,7 +41,7 @@ def evidence(root, name, growth=0, precise=False):
                 )
                 lines.append("APEX_MINUTE " + json.dumps(row))
             lines.append(
-                f"{m:2} min  python 100 MB  page 10.0 MB  run 1 lap 1  crashes 0 stops 0  "
+                f"{m:2} min  python {100 + (growth if m == 30 else 0):.0f} MB  page 10.0 MB  run 1 lap 1  crashes 0 stops 0  "
                 f"clock 1.0 ms in {min(t, 600)} s  frames 100, 0 over 20 ms, longest 16 ms"
             )
     lines.append(
@@ -135,3 +136,25 @@ def test_incomplete_raw_minutes_cannot_fall_back_to_display_values(tmp_path):
     file.write_text(file.read_text().replace("APEX_MINUTE ", "missing ", 1))
     (only,) = report(path, status=1)
     assert "Incomplete raw" in only["error"]
+
+
+@pytest.mark.parametrize("damage", ["raw", "timestamp", "hole", "legacy", "zero"])
+def test_missing_or_contradictory_measurements(tmp_path, damage):
+    path = evidence(tmp_path, "damaged", precise=damage != "legacy")
+    file = path / "endurance.txt"
+    if damage == "raw":
+        (path / "run-status").write_text("complete")
+        file.write_text(file.read_text().replace("APEX_MINUTE ", "missing "))
+    elif damage == "timestamp":
+        file.write_text(file.read_text().replace('"epoch": 120, "rss"', '"epoch": 60, "rss"'))
+    elif damage == "hole":
+        file = path / "endurance.jsonl"
+        rows = file.read_text().splitlines(keepends=True)
+        file.write_text("".join(rows[:600] + rows[1200:]))
+    elif damage == "legacy":
+        file.write_text(file.read_text().replace("30 min  python 100 MB", "30 min  python 140 MB"))
+    else:
+        file = path / "latency.txt"
+        file.write_text(file.read_text().replace('"p50": 1, "p95": 2', '"p50": 0, "p95": 0'))
+    (result,) = report(path, status=1)
+    assert not all(result["acceptance"].values())
