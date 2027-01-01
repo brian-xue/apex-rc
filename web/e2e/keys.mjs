@@ -19,20 +19,30 @@ const preset = (name) => p.locator(".keyboard .options label", { hasText: name }
 /** The most steering that a tap of this length gives in the preview [degrees]. */
 const tap = async (ms) => {
   await settle();
-  return p.evaluate(async (ms) => {
-    const out = document.querySelector(".row[data-bar=steer] output"), key = (type) => document.body.dispatchEvent(new KeyboardEvent(type, { code: "KeyA", key: "a", bubbles: true, cancelable: true }));
-    let most = 0, on = true;
-    const look = () => { most = Math.max(most, parseFloat(out.textContent)); if (on) requestAnimationFrame(look); };
-    look();
-    key("keydown");
-    await new Promise((r) => setTimeout(r, ms));
-    key("keyup");
-    await new Promise((r) => setTimeout(r, 120));
-    on = false;
-    return most;
-  }, ms);
+  // A shared runner can delay a real setTimeout(80) by several steering ticks.
+  // Give the two presets exactly the same tap and sample the actual preview on every frame.
+  await p.clock.pauseAt((await p.evaluate(() => Date.now())) + 1000);
+  try {
+    await p.evaluate(() => {
+      globalThis.peakSteer = 0;
+      const out = document.querySelector(".row[data-bar=steer] output");
+      const look = () => {
+        peakSteer = Math.max(peakSteer, parseFloat(out.textContent));
+        globalThis.lookFrame = requestAnimationFrame(look);
+      };
+      look();
+    });
+    await p.keyboard.down("a");
+    await p.clock.runFor(ms);
+    await p.keyboard.up("a");
+    await p.clock.runFor(120);
+    return await p.evaluate(() => { cancelAnimationFrame(lookFrame); return peakSteer; });
+  } finally {
+    await p.clock.resume();
+  }
 };
 try {
+  await p.clock.install();
   await p.goto(url);
   await p.getByRole("button", { name: "Settings" }).click();
   await p.getByRole("heading", { name: "Keyboard handling" }).scrollIntoViewIfNeeded();
@@ -65,6 +75,7 @@ try {
   await preset("Smooth").click();
   assert.deepEqual([(await kept()).preset, (await kept()).progressive], ["smooth", true]);
   const smooth = await tap(80);
+  console.log("Preview at 80 ms", { standard, smooth });
   assert.ok(smooth > 0 && smooth < 0.7 * standard, `${smooth}° is not finer than ${standard}°`);
 
   // a slider makes it Custom, and arrow keys then steer instead of moving it
