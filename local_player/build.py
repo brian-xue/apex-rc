@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import importlib
 import importlib.metadata as md
 import json
 import os
@@ -59,6 +60,24 @@ def copy(source, dest):
     dest.chmod(0o644)
 
 
+def relocate_sysconfig(root, python):
+    """uv sets build_time_vars to the managed interpreter's absolute install path."""
+    (target,) = (root / LIB).glob("_sysconfigdata_*.py")
+    config = importlib.import_module(target.stem).build_time_vars
+    check(Path(config["prefix"]) == python, "Unexpected standalone Python prefix")
+    lines = ["# Relocatable copy of CPython's build settings", "import sys", "build_time_vars = {"]
+    for key, value in sorted(config.items()):
+        # Derive the installation paths from the running interpreter even after
+        # a Finder move. Preserve every other compiler and ABI setting.
+        expr = repr(value)
+        if isinstance(value, str) and str(python) in value:
+            expr = " + sys.base_prefix + ".join(map(repr, value.split(str(python))))
+        lines.append(f"    {key!r}: {expr},")
+    target.write_text("\n".join([*lines, "}", ""]))
+    bindir = output(root / "bin/python3.11", "-IB", "-c", "import sysconfig; print(sysconfig.get_config_var('BINDIR'))")
+    check(Path(bindir) == root / "bin", "Embedded interpreter still uses an external prefix")
+
+
 def interpreter(root, engine):
     python = Path(sys.base_prefix)
     check(
@@ -76,6 +95,7 @@ def interpreter(root, engine):
             continue
         if file.is_file() and "__pycache__" not in rel.parts and file.suffix != ".pyc":
             copy(file, root / LIB / rel)
+    relocate_sysconfig(root, python)
 
     config = tomllib.loads((SRC / "pyproject.toml").read_text())
     requirements = config["project"]["dependencies"]

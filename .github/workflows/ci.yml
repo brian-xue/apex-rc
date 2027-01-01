@@ -120,6 +120,8 @@ jobs:
           app="$extract/Apex RC.app"
           (cd "$out" && shasum -a 256 -c SHA256SUMS)
           ditto -x -k "$zip" "$extract"
+          embedded="$app/Contents/Resources/player/bin"
+          test "$("$embedded/python3.11" -IB -c 'import sysconfig; print(sysconfig.get_config_var("BINDIR"))')" = "$embedded"
           "$py" -IB tools/player_bench/footprint.py "$app" "$zip"
           "$py" -B tools/player_bench/launch.py "$app" "$RUNNER_TEMP/lifecycle" --lifecycle
           "$py" -B tools/player_bench/reject.py "$app"
