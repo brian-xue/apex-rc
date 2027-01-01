@@ -11,7 +11,7 @@ import os
 import subprocess
 from dataclasses import dataclass
 
-from ..adapters.pilot import lines
+from ..adapters.pilot import lines, runtime
 from ..adapters.pilot.drivers import DriverSpec, backends_of, code_digest
 from ..backends import backends
 from ..paths import RACING
@@ -72,6 +72,8 @@ def at_pace(record_class: str, pace: float) -> str:
 @functools.lru_cache(maxsize=1)
 def software() -> dict:
     """What can change a controller's lap in the last digits."""
+    if runtime is not None:
+        return dict(runtime.software)
     v = {p: importlib.metadata.version(p) for p in ("numpy", "scipy", "osqp", "numba", "gymkhana", *(["torch"] if backends()["policy"] == "sb3" else []))}
     racing = os.environ.get("CAR_GAME_RACING_VERSION")  # an image has no git: whoever builds it says which version is in it
     if not racing:

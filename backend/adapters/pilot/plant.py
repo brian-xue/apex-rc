@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 from pilot import sim as _sim
-from pilot.runner import load_config
 from pilot.sim import SteeringServo
 from pilot.tires import _loads, _long_forces, pacejka, vehicle_dynamics_st_tire
 
-CONFIG = load_config()
+from . import runtime
+
+if runtime is None:
+    from pilot.runner import load_config
+
+    CONFIG = load_config()
+else:
+    CONFIG = runtime.config
+
 DT = float(CONFIG["dt"])
 STEER_MAX = float(CONFIG["limits"]["s_max"])
 STEER_RATE_MAX = float(CONFIG["limits"]["sv_max"])

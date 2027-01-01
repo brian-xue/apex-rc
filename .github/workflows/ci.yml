@@ -57,7 +57,7 @@ jobs:
             var/policies
           key: assets-${{ hashFiles('backend/service/cli.py', 'uv.lock') }}
       - run: uv sync --locked
-      - run: uv run ruff check backend tests tools
+      - run: uv run ruff check backend tests tools local_player
       - run: uv run car-game setup --no-client
       - run: uv run pytest --ignore tests/test_service.py --ignore tests/test_places.py
       - run: uv run pytest tests/test_service.py tests/test_places.py -n 0 # in real time: nothing else may run beside it
@@ -98,6 +98,37 @@ jobs:
           name: play-through
           path: shots
           retention-days: 7
+
+  player:
+    name: Extract and exercise the native macOS player
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - *checkout
+      # uv releases can select different standalone builds of the same CPython patch version.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Fetch pinned exporter and build locally
+        run: ./local_player/build.sh
+      - name: Check extraction, port conflict, child cleanup, rejection and recovery
+        run: |
+          out="$PWD/local_player/dist/cython"
+          zip="$out/Apex-RC-macOS-arm64.zip"
+          py="$PWD/local_player/.build/cython/bin/python"
+          extract="$RUNNER_TEMP/Player Test 賽車"
+          app="$extract/Apex RC.app"
+          (cd "$out" && shasum -a 256 -c SHA256SUMS)
+          ditto -x -k "$zip" "$extract"
+          embedded="$app/Contents/Resources/player/bin"
+          test "$("$embedded/python3.11" -IB -c 'import sysconfig; print(sysconfig.get_config_var("BINDIR"))')" = "$embedded"
+          "$py" -IB tools/player_bench/footprint.py "$app" "$zip"
+          "$py" -B tools/player_bench/launch.py "$app" "$RUNNER_TEMP/lifecycle" --lifecycle
+          "$py" -B tools/player_bench/reject.py "$app"
 
   deployment:
     name: Deployment on Linux
