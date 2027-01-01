@@ -33,5 +33,5 @@ def test_unknown_notice_archive_cannot_be_unpacked(tmp_path):
     source.write_bytes(b"wrong archive")
     output = tmp_path / "out"
     with pytest.raises(ValueError, match="digest"):
-        stage(source, tmp_path / "AMD", output)
+        stage(source, tmp_path / "AMD", tmp_path / "uvloop", output)
     assert not output.exists()

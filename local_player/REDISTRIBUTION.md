@@ -12,13 +12,14 @@ Keep this candidate local. The repository changes are reviewable separately from
 
 ## Prepare the companion notices
 
-The stripped interpreter omits the full build's library license directory. OSQP 1.1.3 builds [core v1.0.0](https://github.com/osqp/osqp-python/blob/v1.1.3/CMakeLists.txt) with a separately credited AMD implementation. In an empty staging area, download the matching review inputs and run the helper from the game checkout. The command validates both SHA-256 digests, extracts only notice material and creates a new directory. No network access is needed during play.
+The stripped interpreter omits the full build's library license directory. OSQP 1.1.3 builds [core v1.0.0](https://github.com/osqp/osqp-python/blob/v1.1.3/CMakeLists.txt) with a separately credited AMD implementation. The uvloop 0.24.0 source package carries the two libuv 1.53.0 runtime license files separately from uvloop’s own license. In an empty staging area, download the matching review inputs and run the helper from the game checkout. The command validates all three SHA-256 digests, extracts only notice material and creates a new directory. No network access is needed during play.
 
 ```sh
 stage="$(mktemp -d)"
 curl -fLSs 'https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.11.18%2B20261026-aarch64-apple-darwin-pgo%2Blto-full.tar.zst' -o "$stage/python.tar.zst"
 curl -fLSs 'https://raw.githubusercontent.com/osqp/osqp/v1.0.0/algebra/_common/lin_sys/qdldl/amd/LICENSE' -o "$stage/AMD"
-python3 -IB local_player/supplement.py "$stage/python.tar.zst" "$stage/AMD" "$stage/notices"
+curl -fLSs 'https://files.pythonhosted.org/packages/4f/07/10cae3b876535a0b9d7fedbafb15a25b3c076aad6908cf06810c9447c453/uvloop-0.24.0.tar.gz' -o "$stage/uvloop.tar.gz"
+python3 -IB local_player/supplement.py "$stage/python.tar.zst" "$stage/AMD" "$stage/uvloop.tar.gz" "$stage/notices"
 ```
 
 - Carry the verified texts with each approved distribution, alongside the existing interpreter, Python package, frontend and OFL notices. Retain the [CPython license](https://docs.python.org/3.11/license.html) and describe the relocated sysconfig settings and standard library selection. Check all native dependencies in the final files. [Cython's terms for generated output](https://github.com/cython/cython/blob/3.3.2/COPYING.txt) leave input licenses in place.

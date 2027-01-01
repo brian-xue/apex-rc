@@ -106,7 +106,7 @@ def inventory(out):
         "Redistribution is on hold. This index and DEPENDENCIES.json identify the inputs for review. "
         "Retain the actual license texts and copyright notices inside the application. "
         "Complete the source, license and attribution review before sharing binaries. "
-        "Stage the companion CPython and AMD texts with local_player/supplement.py. "
+        "Stage the companion CPython, AMD and libuv texts with local_player/supplement.py. "
         "See local_player/REDISTRIBUTION.md for open obligations and source references.",
         "",
         f"- [Research runtime]({ENGINE}/tree/{build['racing']}) and the Gym-Khana {runtime['gymkhana']} subset are MIT licensed. "
