@@ -68,7 +68,7 @@ test("the same keys at the same moments: preview and simulation agree tick by ti
 });
 
 /** The game itself, with a made-up service, screen and clock. -> what it sent, and when. ``hears``: what the service tells it; ``draw``: gets every picture */
-async function sent(presses: [number, string, number][], fps: number, until: number, first: number, hears: [number, object][] = [], draw = (_: { car: { x: number } | null }) => {}) {
+async function sent(presses: [number, string, number][], fps: number, until: number, first: number, hears: [number, object][] = [], draw = (_: { car: { x: number } | null }) => {}, paused?: (why: string) => void) {
   const nothing: unknown = new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => 0 : nothing), set: () => true, apply: () => nothing });
   const out: [number, Raw & { seq: number }][] = [], timers: [number, () => void][] = [];
   let picture = (_: number) => {}, socket = {} as { onmessage: (e: { data: string }) => void };
@@ -79,7 +79,7 @@ async function sent(presses: [number, string, number][], fps: number, until: num
     fetch: async (path: string) => ({ ok: true, json: async () => (path === "/v1/attempts" ? { attempt: "a" } : path.startsWith("/v1/attempts/") ? { status: "ready", attempt: "a", mode: "practice", course: "c", ghost: null, assist: null, best: null } : { splits: [1, 2, 3], center: [] }) }),
   });
   clock = 0;
-  const input = new Input({ ...DEFAULT_INPUT }), screen = new Proxy({}, { get: (_, k) => (k === "draw" ? draw : nothing) }), game = new Game(screen as Renderer, nothing as Hud, input, structuredClone(DEFAULTS), nothing as Listener);
+  const input = new Input({ ...DEFAULT_INPUT }), screen = new Proxy({}, { get: (_, k) => (k === "draw" ? draw : nothing) }), game = new Game(screen as Renderer, nothing as Hud, input, structuredClone(DEFAULTS), paused ? new Proxy(nothing as Listener, { get: (_, k) => k === "onSuspended" ? paused : nothing }) : nothing as Listener);
   await game.open({ mode: "practice" } as Parameters<Game["open"]>[0], () => {}, () => true);
   input.onAction = a => { if (a === "retry") game.retry(); };
   run([...presses.map(([t, code, down]): At => [t, () => key(code, down)]), ...hears.map(([t, m]): At => [t, () => socket.onmessage({ data: JSON.stringify(m) })]), ...every(1000 / fps, first, until, () => picture(clock)), ...timers.flatMap(([ms, f]) => every(ms, 3, until, f))]);
@@ -109,4 +109,26 @@ test("the car never steps back on screen: not after a pause, and not when the st
     assert.ok(back < 0, `${fps} fps, pause of ${pause} ms: ${x[back - 1]} to ${x[back]}`);
     assert.ok(x[anew - 1] > 495 && x[anew] < -145 && x[x.length - 1] > -106, "a new attempt starts over"); // and it does not wait for the old one
   }
+});
+
+test("a lost restart receipt cannot hide a pause on the new countdown", async () => {
+  for (const event of ["held", "suspended"]) {
+    const pauses: string[] = [];
+    const ack = { type: "restarted", key: "r1", attempt: "a.1" };
+    await sent([[1, "KeyR", 1], [2, "KeyR", 0]], 60, 650, 3, [
+      [60, { type: "event", event, reason: "asked", attempt: "a.1" }],
+      [75, { type: "event", event, reason: "old", attempt: "older.1" }],
+      [420, ack], [450, ack],
+    ], undefined, why => pauses.push(why));
+    assert.deepEqual(pauses, ["asked"]);
+  }
+});
+test("a late receipt cannot pause a later restart", async () => {
+  const pauses: string[] = [];
+  await sent([[1, "KeyR", 1], [2, "KeyR", 0], [90, "KeyR", 1], [91, "KeyR", 0]], 60, 650, 3, [
+    [60, { type: "event", event: "held", reason: "asked", attempt: "a.1" }],
+    [110, { type: "restarted", key: "r2", attempt: "a.2" }],
+    [420, { type: "restarted", key: "r1", attempt: "a.1" }],
+  ], undefined, why => pauses.push(why));
+  assert.deepEqual(pauses, []);
 });

@@ -26,11 +26,17 @@ export class Restarts {
     transmit(400);
   }
 
+  private serial(attempt: string) {
+    if (!attempt.startsWith(this.base + ".")) return 0;
+    const n = Number(attempt.slice(this.base.length + 1));
+    return Number.isSafeInteger(n) && n > 0 && n <= this.issued ? n : 0;
+  }
+  awaiting(attempt: string) { return this.serial(attempt) > this.current; }
+
   /** True only when the game should replace its timeline. */
   acknowledge(key: string, attempt: string): boolean {
-    if (!this.pending.has(key) || !attempt.startsWith(this.base + ".")) return false;
-    const serial = Number(attempt.slice(this.base.length + 1));
-    if (!Number.isSafeInteger(serial) || serial <= 0 || serial > this.issued) return false;
+    const serial = this.serial(attempt);
+    if (!this.pending.has(key) || !serial) return false;
     this.retire(key);
     if (serial <= this.current) return false;
     this.current = serial;
