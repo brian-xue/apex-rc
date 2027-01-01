@@ -6,6 +6,10 @@ You drive one timed lap on one of 22 tracks, in either direction, against the gh
 
 ## Play
 
+The [standalone Apple Silicon player](local_player/README.md) runs offline with a built-in interpreter and a prebuilt client. RC3 is for local evaluation. Distribution awaits licensing review, signing and notarization.
+
+### From a development checkout
+
 Needs macOS or Linux, [uv](https://docs.astral.sh/uv/) and Node.js 22 or newer.
 
 ```bash

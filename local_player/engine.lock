@@ -1,0 +1,9 @@
+{
+  "pin": "220e956b42337531c3985464a332da0d8ff13b26",
+  "export": "ee672bb7956bc8085537745d358c10c02dc8ead1",
+  "repository": "https://github.com/brian-xue/residual-rl-mpc-racing.git",
+  "release": "v0.1.0-rc.3",
+  "python": "3.11.18",
+  "standalone": "20261026",
+  "executable": "2dbdd6e2fd14df61c675551e8409243fbfbf3910d48cc5c1617a697c81ff6b9a"
+}

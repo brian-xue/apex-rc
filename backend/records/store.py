@@ -19,13 +19,13 @@ from ..race.recording import pack
 
 def separate_paces(db: sqlite3.Connection):
     """Auto Speed laps of every pace shared one class. Each goes to the class of its own pace, and the fastest of each becomes its best. Nothing else changes."""
-    from ..race.event import at_pace
-
     old, new = set(), set()
     for r in db.execute("SELECT id, record_class, meta FROM laps WHERE assist = 'speed'").fetchall():
         pace = (json.loads(r["meta"]).get("assist") or {}).get("pace")
         if pace is None:
             continue
+        from ..race.event import at_pace  # only old Auto Speed records need the simulation stack
+
         old.add(r["record_class"])
         new.add(to := at_pace(r["record_class"], pace))
         db.execute("UPDATE laps SET record_class = ? WHERE id = ?", (to, r["id"]))

@@ -10,7 +10,8 @@ import tempfile
 REPO = pathlib.Path(__file__).resolve().parents[1]
 RACING = REPO / "vendor/racing"
 TRACKS = REPO / "tracks"
-MAPS = pathlib.Path.home() / ".gymkhana/maps"  # Gym-Khana looks for its maps here and nowhere else
+EXPORTED = (RACING / "runtime.json").is_file()
+MAPS = RACING / "maps" if EXPORTED else pathlib.Path.home() / ".gymkhana/maps"
 
 
 def data_dir() -> pathlib.Path:

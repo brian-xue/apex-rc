@@ -21,3 +21,7 @@ var/
 
 # deployment: settings of one installation
 deploy/.env
+
+# Standalone Mac player build products
+local_player/.build/
+local_player/dist/

@@ -13,6 +13,11 @@ import { pageOf } from "./session.mjs";
 const [what = "lap", amount = "", url = "http://127.0.0.1:8017"] = process.argv.slice(2);
 const browser = await chromium.launch({ channel: "chrome", headless: !process.env.HEADED, args: ["--enable-gpu", "--use-angle=metal", "--js-flags=--expose-gc"] });
 const page = await pageOf(browser, url, { viewport: { width: 1920, height: 1080 } });
+if (process.env.APEX_PROBE) {
+  const { probe } = await import("./endurance-probe.mjs");
+  await page.addInitScript(probe);
+  page.on("console", (m) => { if (m.text().startsWith("APEX_PROBE ")) console.log(m.text()); });
+}
 const problems = [];
 page.on("console", (m) => { if (m.type() === "error") problems.push(m.text()); });
 page.on("pageerror", (e) => problems.push(String(e)));
@@ -112,9 +117,10 @@ try {
           w.low = Math.min(w.low, performance.now() - s.tick * 10);
         }
         const b = [...document.querySelectorAll("button")].find((z) => /^(Retry|Drive on)$/.test(z.textContent.trim()));
+        globalThis.apexProbe?.observe(s, b);
         if (b) { b.textContent.trim() === "Retry" ? w.ends++ : w.stops++; b.click(); }
       }, 7);
-      setInterval(() => { if (w.low < Infinity) w.clock.push(w.low); w.low = Infinity; }, 10000);
+      setInterval(() => { if (w.low < Infinity) w.clock.push(w.low); w.low = Infinity; globalThis.apexProbe?.finish(); }, 10000);
     });
     await page.getByRole("button", { name: "Start practice" }).click();
     await driving();

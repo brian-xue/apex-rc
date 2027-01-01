@@ -7,21 +7,28 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 
 import numpy as np
-from pilot import session
-from pilot.closedloop import Track
 from pilot.reference import Reference
-from pilot.session import setup as _setup
 from pilot.trim import nearest_trim_state
 
 from ...paths import MAPS, RACING
 from ...remember import remembered
+from . import runtime
 
-DIRECTIONS = _setup.DIRECTIONS
+if runtime is None:
+    from pilot.closedloop import Track
+    from pilot.session import setup as _setup
+
+    DIRECTIONS = _setup.DIRECTIONS
+else:
+    from pilot.track import Track
+
+    DIRECTIONS = runtime.directions
+
 START_PLAN = dict(v_cap=8.4, a_acc=4.0, a_dec=4.0, a_lat_cap=4.93906)  # Phase I: the start is the same for every opponent
 
 
 def tracks() -> list[str]:
-    return sorted(_setup.tracks())
+    return sorted(_setup.tracks() if runtime is None else runtime.tracks)
 
 
 def installed(track: str) -> bool:
@@ -29,12 +36,17 @@ def installed(track: str) -> bool:
 
 
 def racing_lines(track: str) -> dict[str, str]:
-    return {k: session.setup.LINES[k] for k in _setup.lines_of(track)}
+    if runtime is not None:
+        return runtime.tracks[track]["lines"].copy()
+    return {k: _setup.LINES[k] for k in _setup.lines_of(track)}
 
 
 def _config(track: str, direction: str, line: str, plan: dict) -> dict:
-    cfg = _setup.config_of(_setup.Setup(track=track, direction=direction, line=line, plan="v8.4_a4_b4", mu_scale=1.0,
-                                        controller="slip-mpc"))
+    if runtime is None:
+        cfg = _setup.config_of(_setup.Setup(track=track, direction=direction, line=line, plan="v8.4_a4_b4",
+                                           mu_scale=1.0, controller="slip-mpc"))
+    else:
+        cfg = runtime.config_of(track, direction, line)
     return {**cfg, "speed_plan": {**cfg["speed_plan"], **plan}, "start": dict(beyond_grip="nearest")}
 
 
@@ -68,7 +80,11 @@ class Start:
 @remembered(64)
 def start_state(track: str, direction: str, grip: float) -> Start:
     t = track_of(track, direction, "L0")
-    s = _setup.starts_of(_setup.Setup(track=track, direction=direction, line="L0", plan="v8.4_a4_b4", controller="slip-mpc"), t)[0]
+    if runtime is None:
+        setup = _setup.Setup(track=track, direction=direction, line="L0", plan="v8.4_a4_b4", controller="slip-mpc")
+        s = _setup.starts_of(setup, t)[0]
+    else:
+        s = runtime.tracks[track]["starts"][direction]
     v, a = speed_plan(t, START_PLAN)
     i = int(t.ref.idx(s))
     x, y, psi = t.ref.pose_at(s)
