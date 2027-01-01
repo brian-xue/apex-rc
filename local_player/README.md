@@ -4,6 +4,8 @@ RC3 is a local evaluation build for Apple Silicon running macOS 14 or later. Use
 
 **Distribution hold.** This build has no Developer ID signature or Apple notarization. Gatekeeper can block downloaded copies. Use only a trusted local build. If macOS blocks or reports damage, stop and obtain a verified replacement. Keep system protections enabled. Track and model permissions and bundled library obligations still need review before public distribution.
 
+Read the [redistribution checklist](REDISTRIBUTION.md) before staging public files. Keep the original evaluation ZIP, its digests and all failed trials unchanged.
+
 ## Install and play
 
 1. Keep the ZIP and SHA256SUMS together. Compare the digest with the trusted release record. In Terminal, run `shasum -a 256 -c SHA256SUMS` in that directory.
@@ -25,7 +27,7 @@ The development command stays `uv run car-game play` after setup. Its data stays
 Build on arm64 macOS with Git, Xcode Command Line Tools, **uv 0.13.7**, Node and npm. The reference used Homebrew uv 0.13.7, Node 25.9.0, npm 11.12.1, Apple Clang 21 and the macOS 27.2 SDK. Later uv releases can resolve a different standalone Python even with the same Python version. For an unexpected interpreter digest, use uv 0.13.7 and a fresh absolute `UV_PYTHON_INSTALL_DIR`. Keep the digest guard enabled. Check out the exact game commit in the candidate inventory before building. The first build needs access to the public research repository, locked packages, standalone Python and Gym-Khana map archives.
 
 ```sh
-git clone --branch feat/local-player-rc3 https://github.com/brian-xue/apex-rc.git
+git clone https://github.com/brian-xue/apex-rc.git
 cd apex-rc
 # Exact original v0.1.0-rc.3 evaluation candidate
 git switch --detach f2ac6297e05c675defb515538682c78853efc720
