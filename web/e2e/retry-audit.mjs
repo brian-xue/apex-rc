@@ -11,6 +11,7 @@ await p.addInitScript(() => {
       super(...args);
       audit.socket = this;
       this.addEventListener("message", e => {
+        if (e.data.includes('"held"')) audit.paused = JSON.parse(e.data).attempt;
         if (!e.data.includes("restarted")) return;
         const { type, attempt, key } = JSON.parse(e.data);
         if (type !== "restarted") return;
@@ -87,6 +88,16 @@ try {
   assert.deepEqual((await receipts()).sent.slice(8), ["r1", "r8"]);
   await press();
   await expectAttempt(next + ".1");
+  // Hold the receipt until after the server has paused the new countdown.
+  await p.evaluate(() => { audit.hold = "r2"; audit.held = []; audit.paused = ""; });
+  await press();
+  await p.waitForFunction(() => audit.held.length > 0);
+  await p.keyboard.press("Escape");
+  await p.waitForFunction(id => audit.paused === id, next + ".2", { timeout: 7000 });
+  await p.evaluate(() => { audit.hold = ""; audit.held[0](); });
+  await click("Drive on");
+  await driving();
+  assert.equal(await current(), next + ".2");
   console.log("faults and transition", JSON.stringify(await receipts()));
   assert.deepEqual(problems, []);
 } finally {

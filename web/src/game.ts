@@ -42,6 +42,7 @@ export class Game {
   private raf = 0;
   private timer = 0;
   private restarts: Restarts | null = null;
+  private pendingPause: EventMessage | null = null;
   running = false;
   hidden = false; // somebody else draws
   get newest() { return this.timeline.newest; }
@@ -87,6 +88,7 @@ export class Game {
     clearInterval(this.timer);
     this.restarts?.close();
     this.restarts = null;
+    this.pendingPause = null;
     this.live?.close();
     this.live = null;
     this.timeline.reset();
@@ -118,10 +120,19 @@ export class Game {
       this.attempt = m.attempt;
       this.fresh();
       this.on.onRunning();
+      const pause = this.pendingPause;
+      if (pause && !this.restarts.awaiting(pause.attempt)) {
+        this.pendingPause = null;
+        if (pause.attempt === this.attempt) this.event(pause);
+      }
     } else if (m.type === "saved") {
       if (this.ending && m.attempt === this.attempt) { this.ending.saved = m; this.on.onSaved(this.ending); }
       if (m.record && this.prepared && m.attempt.split(".")[0] === this.prepared.attempt) this.prepared.best = m.record; // also when the next attempt has begun
-    } else if (m.type === "event" && (m.attempt === this.attempt || m.event === "died")) this.event(m);
+    } else if (m.type === "event") {
+      if (m.attempt === this.attempt || m.event === "died") this.event(m);
+      // A held countdown sends no more states. Show its pause after the lost receipt is replayed.
+      else if ((m.event === "held" || m.event === "suspended") && this.restarts?.awaiting(m.attempt)) this.pendingPause = m;
+    }
   }
   private event(e: EventMessage) {
     const best = this.prepared?.best;
